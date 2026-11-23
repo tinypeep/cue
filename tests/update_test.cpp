@@ -49,9 +49,11 @@ int main() {
   assert(!parse_release(R"({"tag_name":"v1.3.0","assets":[{"name":"notes.txt","browser_download_url":"https://x"}]})", r));
   assert(!parse_release(R"({"tag_name":"v1.3.0","assets":[{"name":"Cue-Setup.exe","browser_download_url":"http://x"}]})", r));
   assert(!parse_release("not json", r));
+  // an installer the updater cannot verify is not offered: the download could never complete
   ReleaseInfo nd;
-  assert(parse_release(R"({"tag_name":"1.4","assets":[{"name":"cue-setup.exe","browser_download_url":"https://x/y"}]})", nd));
-  assert(nd.sha256.empty() && nd.version == "1.4");
+  assert(!parse_release(R"({"tag_name":"1.4","assets":[{"name":"cue-setup.exe","browser_download_url":"https://x/y"}]})", nd));
+  assert(!parse_release(R"({"tag_name":"1.4","assets":[{"name":"cue-setup.exe","browser_download_url":"https://x/y","digest":"sha256:abc"}]})", nd));
+  assert(!parse_release(R"({"tag_name":"1.4","assets":[{"name":"cue-setup.exe","browser_download_url":"https://x/y","digest":"md5:0123456789abcdef0123456789abcdef"}]})", nd));
   // where an update may come from: GitHub and its download hosts, nothing that only looks like them
   for (const char* host : {"github.com", "api.github.com", "GitHub.com", "objects.githubusercontent.com",
                            "release-assets.githubusercontent.com", "a.b.githubusercontent.com"})

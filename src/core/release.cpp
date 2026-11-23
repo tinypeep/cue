@@ -116,6 +116,8 @@ bool parse_release(const std::string& json, ReleaseInfo& out) {
     bool ok = hex.size() == 64 && std::all_of(hex.begin(), hex.end(), [](char c) { return std::isxdigit((unsigned char)c); });
     if (ok) out.sha256 = hex;
   }
-  if (out.asset_url.rfind("https://", 0) != 0) return false;
+  // A release whose installer carries no usable SHA-256 cannot be verified, so it could never be
+  // installed: it is not offered at all (the download would stop at once with no way forward).
+  if (out.asset_url.rfind("https://", 0) != 0 || out.sha256.empty()) return false;
   return true;
 }

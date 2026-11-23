@@ -187,6 +187,9 @@ struct ThumbCache {
     std::lock_guard<std::mutex> l(mu);
     auto it = items.find(k);
     if (it == items.end()) return false;
+    // a hit is the newest use: the front of `order` is what goes first
+    auto at = std::find(order.begin(), order.end(), k);
+    if (at != order.end() && at + 1 != order.end()) { order.erase(at); order.push_back(k); }
     out = it->second;
     return true;
   }
@@ -197,6 +200,26 @@ struct ThumbCache {
     items[k] = std::move(v);
     while (order.size() > 400) { items.erase(order.front()); order.pop_front(); }
   }
+};
+
+// Whether a folder looks like a series, read once and remembered for the session: the phone asks
+// for a dozen of them on every folder open, and each answer is a folder read on the disk. (A
+// folder that gains episodes keeps its icon until Cue closes, as a picture does in ThumbCache.)
+struct SeriesCache {
+  std::mutex mu;
+  std::map<std::string, bool> items;  // lower-case path
+  bool get(const std::string& k, bool& out) {
+    std::lock_guard<std::mutex> l(mu);
+    auto it = items.find(k);
+    if (it == items.end()) return false;
+    out = it->second;
+    return true;
+  }
+  void put(const std::string& k, bool v) {
+    std::lock_guard<std::mutex> l(mu);
+    if (items.size() < 4000) items[k] = v;
+  }
+  void clear() { std::lock_guard<std::mutex> l(mu); items.clear(); }
 };
 
 // ── folder listings ─────────────────────────────────────────────────
@@ -224,7 +247,7 @@ std::vector<std::string> names_in(const std::string& dir, size_t cap) {
   return out;
 }
 
-int list_json(const std::string& path, const Roots& roots, const ProgressMap& progress, std::string& body) {
+int list_json(const std::string& path, const Roots& roots, const ProgressMap& progress, SeriesCache& series, std::string& body) {
   std::vector<remote::Entry> entries;
   if (path.empty()) {
     for (auto& r : roots) entries.push_back({r.name, r.path, true, false, false, 0, 0, false});
@@ -250,7 +273,10 @@ int list_json(const std::string& path, const Roots& roots, const ProgressMap& pr
     e.path = base + name;
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
       e.dir = true;
-      if (dirs.size() < 12) e.series = remote::looks_like_series(names_in(e.path, 300));
+      if (dirs.size() < 12 && !series.get(lower_path(e.path), e.series)) {
+        e.series = remote::looks_like_series(names_in(e.path, 300));
+        series.put(lower_path(e.path), e.series);
+      }
       dirs.push_back(e);
     } else if (remote::is_playable_name(name)) {
       e.audio = remote::is_audio_name(name);
@@ -340,6 +366,7 @@ struct RemoteServer::Impl {
   std::vector<Event> events;
   bool posted = false;
   std::shared_ptr<ThumbCache> thumbs = std::make_shared<ThumbCache>();
+  std::shared_ptr<SeriesCache> series = std::make_shared<SeriesCache>();
   std::shared_ptr<Gate> gate = std::make_shared<Gate>();
   std::string pc;           // the computer's name, for the phone's "connected" moment
   std::string peek;         // the latest timeline preview asked by a phone (BMP)
@@ -544,6 +571,7 @@ void RemoteServer::Impl::handle_http(size_t idx, const remote::Request& r) {
     bool queue_song = r.path == "/queue-thumb" && remote::is_audio_name(path);
     auto workers_ref = workers;
     auto thumbs_ref = thumbs;
+    auto series_ref = series;
     auto gate_ref = gate;
     auto generation_ref = generation;
     uint64_t epoch = *generation_ref;
@@ -552,7 +580,7 @@ void RemoteServer::Impl::handle_http(size_t idx, const remote::Request& r) {
     WSADATA wd{};
     if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { closesocket(s); return; }
     ++*workers_ref;
-    try { start_detached([s, path, list, cover, queue_song, roots_copy, progress_copy, workers_ref, thumbs_ref, gate_ref, generation_ref, epoch] {
+    try { start_detached([s, path, list, cover, queue_song, roots_copy, progress_copy, workers_ref, thumbs_ref, series_ref, gate_ref, generation_ref, epoch] {
       struct Cleanup {
         SOCKET socket;
         std::shared_ptr<std::atomic<int>> workers;
@@ -563,7 +591,7 @@ void RemoteServer::Impl::handle_http(size_t idx, const remote::Request& r) {
       std::string resp;
       if (list) {
         std::string body;
-        int st = list_json(path, roots_copy, progress_copy, body);
+        int st = list_json(path, roots_copy, progress_copy, *series_ref, body);
         resp = remote::http_response(st, st == 200 ? "application/json; charset=utf-8" : "text/plain", st == 200 ? body : "");
       } else if (cover) {
         std::string img, k = lower_path(path) + "#cover";
@@ -962,6 +990,7 @@ void RemoteServer::stop(bool tell_phones) {
   d_->sessions.clear();
   d_->peek.clear();
   d_->thumbs->clear();
+  d_->series->clear();
   d_->events.clear();
   d_->posted = false;
 }

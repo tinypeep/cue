@@ -31,7 +31,7 @@ for source in tests/*_test.cpp; do
   [[ "$source" == tests/home_folder_win_test.cpp ]] && continue  # Windows only (the home's folder on a real disk)
   executable="build/tests/$(basename "${source%.cpp}")"
   g++ -std=c++20 -O2 "$source" "${objects[@]}" ${libs[@]+"${libs[@]}"} -o "$executable"
-  "$executable"
+  timeout -k 30 600 "$executable" || { echo "FAILED $source (timeout or exit code)"; exit 1; }
 done
 
 # Windows-native filesystem boundary: junctions and resolved handles (the portable path tests

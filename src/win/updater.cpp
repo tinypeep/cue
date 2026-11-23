@@ -156,7 +156,7 @@ DWORD WINAPI check_main(void* p) {
   }, err);
   if (!got) { m->kind = UpdateMsg::Failed; m->error = "check: " + err; }
   else m->found = parse_release(body, m->rel);
-  if (got && !m->found) m->error = "no installer in the latest release";
+  if (got && !m->found) m->error = "no installer with a sha256 digest in the latest release";
   post(job->hwnd, job->msg, m);
   delete job;
   return 0;

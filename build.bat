@@ -16,6 +16,7 @@ cl /nologo %CUEDEFS% /std:c++20 /O2 /GL /Gy /Gw /EHsc /utf-8 /W4 /wd4100 /DUNICO
   /Fobuild\obj\ /Febuild\Cue\Cue.exe ^
   src\core\*.cpp src\ui\*.cpp src\win\*.cpp build\obj\cue.res ^
   /link /LTCG /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /MANIFEST:NO dwmapi.lib ole32.lib shell32.lib uuid.lib shcore.lib user32.lib gdi32.lib advapi32.lib winmm.lib windowscodecs.lib winhttp.lib bcrypt.lib ws2_32.lib iphlpapi.lib crypt32.lib || exit /b 1
+rem What ships next to Cue.exe. This list is also "make stage" in the Makefile: change both.
 copy /y assets\fonts\*.ttf build\Cue\fonts\ >nul
 if not exist build\Cue\licenses mkdir build\Cue\licenses
 copy /y assets\fonts\*.txt build\Cue\licenses\ >nul

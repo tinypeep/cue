@@ -20,7 +20,7 @@ VERSION := $(shell sed -n 's/^\#define CUE_VERSION "\(.*\)"/\1/p' src/core/versi
 VERSION_PARTS = $(shell sed -n 's/^\#define CUE_VERSION_\(MAJOR\|MINOR\|PATCH\) \([0-9]*\)/\2/p' src/core/version.h)
 MSIX_VERSION := $(subst $(eval) ,.,$(strip $(VERSION_PARTS))).0
 
-all: build/Cue/Cue.exe
+all: stage
 
 # Optional console diagnostic, kept outside the installed application.
 preview-benchmark: build/cue-preview-bench.exe
@@ -57,20 +57,24 @@ build/obj/res.o: res/cue.rc res/cue.ico res/cue-audio.ico res/cue.manifest src/c
 	mv $@.tmp $@
 
 build/Cue/Cue.exe: $(OBJ)
-	@mkdir -p build/Cue/fonts
+	@mkdir -p build/Cue
 	$(CXX) $(OBJ) -o $@ $(LDFLAGS) $(LIBS)
+
+# What sits next to Cue.exe: the fonts and their licences, the docs, the engine's notices. One
+# list, used by every route (make, make setup, make msix); build.bat keeps its own copy of it.
+.PHONY: stage
+stage: build/Cue/Cue.exe
+	@mkdir -p build/Cue/fonts build/Cue/licenses build/Cue/sources build/Cue/docs build/Cue/third_party
 	cp assets/fonts/*.ttf build/Cue/fonts/
-	mkdir -p build/Cue/licenses && cp assets/fonts/*.txt build/Cue/licenses/
+	cp assets/fonts/*.txt build/Cue/licenses/
 	cp third_party/fusion-pixel-font/OFL.txt build/Cue/licenses/FusionPixel-OFL.txt
 	cp third_party/libfvad/LICENSE build/Cue/licenses/libfvad-LICENSE.txt
 	cp third_party/libfvad/PATENTS build/Cue/licenses/libfvad-PATENTS.txt
-	cp docs/LICENSES.md build/Cue/LICENSES.md
-	cp docs/ASSETS.md build/Cue/ASSETS.md
-	cp docs/SECURITY.md build/Cue/SECURITY.md
-	mkdir -p build/Cue/sources && cp res/sources-README.txt build/Cue/sources/README.txt
+	cp docs/LICENSES.md docs/ASSETS.md docs/SECURITY.md build/Cue/
+	cp res/sources-README.txt build/Cue/sources/README.txt
 	cp LICENSE COPYRIGHT.md NOTICE.md docs/BRANDING.md docs/VALIDATION.md build/Cue/
-	mkdir -p build/Cue/docs && cp docs/*.md build/Cue/docs/
-	mkdir -p build/Cue/third_party && cp -r third_party/libmpv build/Cue/third_party/
+	cp docs/*.md build/Cue/docs/
+	cp -r third_party/libmpv build/Cue/third_party/
 
 # ── installer ──────────────────────────────────────────────────────
 # make setup: build/Cue must hold libmpv-2.dll (tools/fetch-libmpv.ps1 or the 1.0 package)
@@ -95,14 +99,8 @@ build/setup/obj/setup_res.o: installer/setup.rc installer/setup.manifest res/cue
 build/setup/stub.exe: $(SETUP_OBJ)
 	$(CXX) $(SETUP_OBJ) -o $@ $(LDFLAGS) $(SETUP_LIBS)
 
-setup: build/Cue/Cue.exe build/setup/stub.exe
+setup: stage build/setup/stub.exe
 	@test "$(STORE)" = 0 || { echo 'make setup builds the GitHub edition: run it without STORE=1'; exit 1; }
-	@# (the documents again: they were copied only when Cue.exe was linked, so an edit to them
-	@# alone reached the installer late)
-	cp docs/LICENSES.md build/Cue/LICENSES.md && cp docs/ASSETS.md build/Cue/ASSETS.md && cp docs/SECURITY.md build/Cue/SECURITY.md
-	cp res/sources-README.txt build/Cue/sources/README.txt
-	cp LICENSE COPYRIGHT.md NOTICE.md docs/BRANDING.md docs/VALIDATION.md build/Cue/ && cp docs/*.md build/Cue/docs/
-	mkdir -p build/Cue/third_party && cp -r third_party/libmpv build/Cue/third_party/
 	python3 tools/make_setup.py build/Cue build/setup/stub.exe dist/Cue-$(VERSION)-Setup.exe
 
 # ── Microsoft Store package ────────────────────────────────────────
@@ -110,11 +108,7 @@ setup: build/Cue/Cue.exe build/setup/stub.exe
 # dist/Cue-<version>-Store-x64.msix (unsigned: Partner Center signs it). build/Cue must hold
 # libmpv-2.dll, as for make setup. Run make OFFICIAL=1 afterwards to get the GitHub edition back.
 msix:
-	$(MAKE) OFFICIAL=1 STORE=1 build/Cue/Cue.exe
-	cp docs/LICENSES.md build/Cue/LICENSES.md && cp docs/ASSETS.md build/Cue/ASSETS.md && cp docs/SECURITY.md build/Cue/SECURITY.md
-	cp res/sources-README.txt build/Cue/sources/README.txt
-	cp LICENSE COPYRIGHT.md NOTICE.md docs/BRANDING.md docs/VALIDATION.md build/Cue/ && cp docs/*.md build/Cue/docs/
-	mkdir -p build/Cue/third_party && cp -r third_party/libmpv build/Cue/third_party/
+	$(MAKE) OFFICIAL=1 STORE=1 stage
 	python3 tools/make_msix.py --build build/Cue --version $(MSIX_VERSION) --layout build/msix-layout --out dist/Cue-$(VERSION)-Store-x64.nopri.msix
 	@echo "Next, on Windows: tools\\make_msix.ps1 -Layout build\\msix-layout -Msix dist\\Cue-$(VERSION)-Store-x64.msix (MakePri + MakeAppx: the package for Partner Center)"
 
