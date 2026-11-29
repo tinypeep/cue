@@ -111,7 +111,7 @@ struct App {
   void cancel_audio_switch() { ++cancellations; audio_switch_.stage=0; switch_gain_=1; }
   void seek_soft(std::vector<std::string>);
   bool step_seek_fade(double);
-  void cancel_seek_fade();
+  void cancel_seek_fade(bool restore = true);
   bool step_audio_switch(double);
   void step_hidden_playback(double);
 };
@@ -136,6 +136,10 @@ int main() {
   {
     App a;timers.clear();a.seek_soft({"seek","10"});a.cancel_seek_fade();a.step_seek_fade(5);
     assert(a.mpv_.sent.empty() && timers.empty() && a.switch_gain_==1 && a.seek_fade_.cmd.empty());
+  }
+  {  // a cancel that hands the sound on (a new song, a close) leaves the gain where it is
+    App a;timers.clear();a.seek_soft({"seek","10"});a.switch_gain_=.4;a.cancel_seek_fade(false);
+    assert(timers.empty() && a.switch_gain_==.4 && a.seek_fade_.cmd.empty());
   }
   for (const bool reopen : {false,true}) {
     App a;a.audio_switch_.stage=1;a.audio_switch_.at=a.time;a.audio_switch_.reopen=reopen;
