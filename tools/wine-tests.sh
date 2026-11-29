@@ -19,12 +19,21 @@ for src in src/core/*.cpp src/ui/*.cpp installer/setup_ui.cpp; do
   [[ $o -nt $src && $o -nt $newest ]] || $CXX $F -c "$src" -o "$o" || { echo "FAILED compile $src"; exit 1; }
   objs+=("$o")
 done
+# the subtitle sync's speech detector (libfvad, C), as tools/test.sh builds it
+CC=${CC:-x86_64-w64-mingw32-gcc}
+for src in third_party/libfvad/src/*.c third_party/libfvad/src/*/*.c; do
+  o=$out/obj/fvad_$(basename "${src%.c}").o
+  [[ $o -nt $src ]] || $CC -O2 -Ithird_party/libfvad/include -c "$src" -o "$o" || { echo "FAILED compile $src"; exit 1; }
+  objs+=("$o")
+done
 bad=0; n=0
 for t in tests/*_test.cpp; do
   [[ $t == tests/*_engine_test.cpp ]] && continue   # need the engine DLL (tools/native-tests.bat)
   name=$(basename "${t%.cpp}")
   extra=(); [[ $name == ui_language_win_test ]] && extra=(src/win/ui_language.cpp -municode)
-  [[ $name == recent_thumbs_win_test ]] && extra=(src/win/recent_thumbs.cpp src/win/cover_image.cpp src/win/platform.cpp -lwindowscodecs -ldwmapi -lshcore -lcomdlg32 -lwinmm)
+  [[ $name == recent_thumbs_win_test ]] && extra=(src/win/recent_thumbs.cpp src/win/cover_image.cpp src/win/platform.cpp -lwindowscodecs -ldwmapi -lshcore -lcomdlg32 -lwinmm -lgdi32)
+  [[ $name == home_folder_win_test ]] && extra=(src/win/home_folder_win.cpp)
+  [[ $name == open_with_win_test ]] && extra=(src/win/platform.cpp -lwindowscodecs -ldwmapi -lshcore -lcomdlg32 -lwinmm -ladvapi32 -luser32 -lgdi32)
   [[ $name == remote_path_win_test ]] && extra=(src/win/platform.cpp -lwindowscodecs -ldwmapi -lshcore -lcomdlg32 -lwinmm -ladvapi32 -luser32 -lgdi32)
   $CXX $F "$t" "${extra[@]}" "${objs[@]}" -static -lbcrypt -lcrypt32 -lole32 -lshell32 -luuid -o "$out/bin/$name.exe" 2>"$out/$name.build.log" ||
     { echo "FAILED compile $name: $(grep -m1 error "$out/$name.build.log")"; bad=1; continue; }

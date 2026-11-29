@@ -11,6 +11,8 @@
 #include "platform.h"
 #include "single_instance.h"
 #include "sound_parts.h"
+#include "sub_sync.h"
+#include "shader_warm.h"
 #include "thumbhost.h"
 #include "ui_language.h"
 
@@ -120,6 +122,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG { ExitProcess(9); });
       SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
       return sound_print_main(args[i + 2], widen(args[i + 1]), args[i + 3] == "tail", std::atof(args[i + 4].c_str()) / 1000);
+    }
+  }
+  for (size_t i = 0; i + 2 < args.size(); ++i) {
+    if (args[i] == "--shader-warm") {
+      // the shader warm-up (see shader_warm.h): no window of its own on screen, ends when done
+      SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG { ExitProcess(9); });
+      SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+      return shader_warm_main(std::vector<std::string>(args.begin() + (long)i + 1, args.end()));
+    }
+  }
+  for (size_t i = 0; i + 3 < args.size(); ++i) {
+    if (args[i] == "--sub-sync") {
+      // the subtitle sync helper (see sub_sync.h): silent, no window, ends with its answer
+      SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG { ExitProcess(9); });
+      SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+      return sub_sync_main(args[i + 1], args[i + 2], args[i + 3], std::vector<std::string>(args.begin() + (long)i + 4, args.end()));
     }
   }
   // the interface language, once per start: the saved choice, else Windows' display languages

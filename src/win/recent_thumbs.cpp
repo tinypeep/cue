@@ -8,7 +8,10 @@
 #include "../core/recents_view.h"
 #include "../core/store.h"
 #include "../ui/thumb_art.h"
+#include "../core/image_trim.h"
 #include "cover_image.h"
+#include <shobjidl.h>
+#include <thumbcache.h>
 #include "platform.h"
 
 namespace {
@@ -20,18 +23,8 @@ constexpr int kCoverSide = 96;              // a cover, read from the file once,
 constexpr size_t kMemo = 48;                 // pictures kept in memory (the home shows six)
 
 // A picture that shows nothing (a black frame, an empty answer from Windows) is no picture.
-bool blank(const std::vector<uint32_t>& px) {
-  if (px.empty()) return true;
-  int lo = 255, hi = 0;
-  double sum = 0;
-  for (size_t i = 0; i < px.size(); i += 3) {
-    const uint32_t v = px[i];
-    const int l = (int)(((v >> 16) & 255) * 3 + ((v >> 8) & 255) * 6 + (v & 255)) / 10;
-    lo = std::min(lo, l); hi = std::max(hi, l); sum += l;
-  }
-  const double avg = sum / ((px.size() + 2) / 3);
-  return hi - lo < 12 || avg < 5;
-}
+// (1.4.2: the rule itself moved to core/recents_view.h, where the App asks it too)
+bool blank(const std::vector<uint32_t>& px) { return picture_shows_nothing(px); }
 
 // Reduced to fit kFrameW x kFrameH (its own shape kept), opaque.
 std::shared_ptr<HomeThumb> fit_frame(const std::vector<uint32_t>& src, int w, int h) {
@@ -85,6 +78,69 @@ bool read_file(const std::filesystem::path& p, std::string& out) {
   return (bool)f.read(out.data(), n);
 }
 
+// (1.4.2) on this PC's own disks (or one plugged in): not a network share, not a disc
+bool on_local_disk(const std::string& path) {
+  const std::wstring w = widen(path);
+  if (w.size() < 3 || w[1] != L':' || (w[2] != L'\\' && w[2] != L'/')) return false;
+  const wchar_t root[4] = {w[0], L':', L'\\', 0};
+  const UINT t = GetDriveTypeW(root);
+  return t == DRIVE_FIXED || t == DRIVE_REMOVABLE;
+}
+
+// (1.4.2) The thumbnail Windows already keeps for a file (Explorer's cache), if any: asked of the
+// cache only (WTS_INCACHEONLY), so nothing is extracted, the file is never opened (a OneDrive file
+// kept in the cloud stays there) and no codec or thumbnail handler of another program is loaded.
+// Called on the pictures' worker (COM is ready there).
+bool windows_cached_thumb(const std::string& path, std::vector<uint32_t>& px, int& w, int& h) {
+  px.clear(); w = h = 0;
+  static const CLSID kLocalThumbnailCache = {0x50ef4544, 0xac9f, 0x4a8e, {0xb2, 0x1b, 0x8a, 0x26, 0x18, 0x0d, 0xb1, 0x3f}};
+  IShellItem* item = nullptr;
+  if (FAILED(SHCreateItemFromParsingName(widen(path).c_str(), nullptr, __uuidof(IShellItem), (void**)&item)) || !item) return false;
+  IThumbnailCache* cache = nullptr;
+  ISharedBitmap* shared = nullptr;
+  bool ok = false;
+  if (SUCCEEDED(CoCreateInstance(kLocalThumbnailCache, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IThumbnailCache), (void**)&cache)) && cache) {
+    WTS_CACHEFLAGS flags{};
+    WTS_THUMBNAILID id{};
+    const HRESULT hr = cache->GetThumbnail(item, 256, WTS_INCACHEONLY, &shared, &flags, &id);
+    HBITMAP bmp = nullptr;
+    if (hr == S_OK && shared && SUCCEEDED(shared->GetSharedBitmap(&bmp)) && bmp) {
+      BITMAP bm{};
+      if (GetObjectW(bmp, sizeof bm, &bm) && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmWidth <= 4096 && bm.bmHeight <= 4096) {
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = bm.bmWidth;
+        bi.bmiHeader.biHeight = -bm.bmHeight;  // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        std::vector<uint32_t> buf((size_t)bm.bmWidth * bm.bmHeight);
+        if (HDC dc = CreateCompatibleDC(nullptr)) {
+          if (GetDIBits(dc, bmp, 0, (UINT)bm.bmHeight, buf.data(), &bi, DIB_RGB_COLORS) == bm.bmHeight) {
+            // (a picture with transparency is shown on the home's black: premultiplied, so the
+            // colour already carries it)
+            px = std::move(buf); w = bm.bmWidth; h = bm.bmHeight;
+            ok = true;
+          }
+          DeleteDC(dc);
+        }
+      }
+    }
+  }
+  if (shared) shared->Release();
+  if (cache) cache->Release();
+  item->Release();
+  if (!ok) return false;
+  // (a frame padded into another shape with even black bars: the frame alone)
+  const TrimBox b = trim_dark_bars(px, w, h);
+  if (b.w != w || b.h != h) {
+    std::vector<uint32_t> in((size_t)b.w * b.h);
+    for (int y = 0; y < b.h; ++y) std::copy_n(&px[(size_t)(b.y + y) * w + b.x], b.w, &in[(size_t)y * b.w]);
+    px = std::move(in); w = b.w; h = b.h;
+  }
+  return true;
+}
+
 }  // namespace
 
 // The film's picture as a small JPEG, written beside the others and moved into place in one step.
@@ -111,6 +167,7 @@ void RecentThumbs::start(HWND hwnd, UINT msg, std::filesystem::path dir) {
   auto sh = std::make_shared<Shared>();
   sh->hwnd = hwnd;
   sh->msg = msg;
+  dir_ = dir;
   sh->dir = std::move(dir);
   try {
     start_detached([sh] { run(sh); });
@@ -166,6 +223,8 @@ void RecentThumbs::want(const std::vector<Want>& entries) {
     j.path = e.path;
     j.audio = e.audio;
     j.last = e.last;
+    j.folder = e.folder;
+    j.write = e.keep;
     push(std::move(j));
   }
 }
@@ -177,7 +236,7 @@ void RecentThumbs::forget(const std::string& path) {
   asked_.erase(k);
 }
 
-void RecentThumbs::save_frame(const std::string& path, std::vector<uint32_t> px, int w, int h, bool cover) {
+void RecentThumbs::save_frame(const std::string& path, std::vector<uint32_t> px, int w, int h, bool cover, bool keep) {
   if (path.empty() || px.empty() || w <= 0 || h <= 0 || px.size() != (size_t)w * h) return;
   Job j;
   j.kind = Job::Save;
@@ -186,6 +245,7 @@ void RecentThumbs::save_frame(const std::string& path, std::vector<uint32_t> px,
   j.w = w;
   j.h = h;
   j.cover = cover;
+  j.write = keep;
   push(std::move(j));
 }
 
@@ -198,6 +258,24 @@ void RecentThumbs::pause_loads() {
       if (it->kind == Job::Load) { dropped.push_back(it->path); it = sh_->jobs.erase(it); } else ++it;
   }
   for (const auto& p : dropped) asked_.erase(normalize_path(p));
+}
+
+void RecentThumbs::prune(const std::filesystem::path& dir, const std::vector<std::string>& keep_paths) {
+  std::set<std::string> keep;
+  for (const auto& p : keep_paths) keep.insert(thumb_file_name(normalize_path(p)));
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto name = narrow(it->path().filename().wstring());
+    const bool ours = name.size() == 20 && name.compare(16, 4, ".jpg") == 0;
+    const bool tmp = name.size() == 24 && name.compare(16, 8, ".jpg.tmp") == 0;
+    if ((ours && !keep.count(name)) || tmp) { std::error_code e2; std::filesystem::remove(it->path(), e2); }
+  }
+}
+
+void RecentThumbs::keep_only_now(const std::vector<std::string>& paths) {
+  if (dir_.empty()) return;
+  try { prune(dir_, paths); } catch (...) {}
+  if (paths.empty()) { memo_.clear(); memo_order_.clear(); asked_.clear(); }
 }
 
 void RecentThumbs::keep_only(const std::vector<std::string>& paths) {
@@ -243,6 +321,15 @@ void RecentThumbs::run(std::shared_ptr<Shared> sh) {
         int w = 0, h = 0;
         std::string data;
         const auto file = file_for(j.path);
+        if (!j.audio && j.folder) {
+          // (1.4.2) a file of the folder never opened: a frame Cue's helper took before, else the
+          // thumbnail Windows already keeps, else none (the App may ask the helper then)
+          // (keep false: not even a picture Cue kept before)
+          if (j.write && read_file(file, data) && decode_image(data, px, w, h, kFrameW) && !blank(px)) r->thumb = fit_frame(px, w, h);
+          else if (windows_cached_thumb(j.path, px, w, h) && !blank(px)) r->thumb = fit_frame(px, w, h);
+          post(r);
+          continue;
+        }
         if (!j.audio) {
           // a film: the frame the helper took; from before its last opening, it is stale
           WIN32_FILE_ATTRIBUTE_DATA fa{};
@@ -261,23 +348,36 @@ void RecentThumbs::run(std::shared_ptr<Shared> sh) {
         // read again and replaces it.
         const uint64_t kept = written_at(file);
         bool shown = false;
-        if (kept && read_file(file, data)) {
+        if (kept && (j.write || !j.folder) && read_file(file, data)) {
           if (decode_image(data, px, w, h, kCoverSide) && !blank(px)) {
             r->thumb = fit_cover(px, w, h);
           }
           if (r->thumb) { post(r); r = nullptr; shown = true; }
         }
+        // (1.4.2, a song of the folder never opened: the cover Windows keeps first, read from its
+        // cache only; else its tags, as for a recent one)
+        if (j.folder && !shown && windows_cached_thumb(j.path, px, w, h) && !blank(px)) {
+          if (auto t = fit_cover(px, w, h)) {
+            if (!r) r = new RecentThumbResult{j.path, nullptr, false, false};
+            r->thumb = std::move(t);
+            post(r);
+            continue;
+          }
+        }
         const DWORD attrs = GetFileAttributesW(widen(j.path).c_str());
         // a file kept only in the cloud (OneDrive and the like) is not read for its cover: reading
         // its tags would bring the whole file down. The picture saved before, if any, is enough
-        if (attrs == INVALID_FILE_ATTRIBUTES || cloud_only_attributes(attrs) || (shown && kept >= written_at(widen(j.path)))) {
+        // (a song of the folder never opened on a network share: Windows' cached cover or nothing,
+        // its tags are not read over the network)
+        if (attrs == INVALID_FILE_ATTRIBUTES || cloud_only_attributes(attrs) || (shown && kept >= written_at(widen(j.path))) ||
+            (j.folder && !on_local_disk(j.path))) {
           if (r) post(r);
           continue;
         }
         if (!r) r = new RecentThumbResult{j.path, nullptr, shown, false};  // (a newer cover replaces the one shown)
         if (cover_image(j.path, px, w, h, kCoverSide) && !blank(px)) {
           if (auto t = fit_cover(px, w, h)) {
-            write_picture(sh->dir, j.path, *t);
+            if (j.write) write_picture(sh->dir, j.path, *t);  // (keep false: in memory only)
             r->thumb = std::move(t);
           }
         } else if (!shown) {
@@ -292,18 +392,10 @@ void RecentThumbs::run(std::shared_ptr<Shared> sh) {
         std::shared_ptr<HomeThumb> made = fit_frame(j.px, j.w, j.h);
         if (!made) continue;
         made->cover = j.cover;
-        write_picture(sh->dir, j.path, *made);
+        if (j.write) write_picture(sh->dir, j.path, *made);  // (keep false: in memory only)
         post(new RecentThumbResult{j.path, std::move(made), true, false});
       } else if (j.kind == Job::Prune) {
-        std::set<std::string> keep;
-        for (const auto& p : j.keep) keep.insert(thumb_file_name(normalize_path(p)));
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(sh->dir, ec), end; !ec && it != end; it.increment(ec)) {
-          const auto name = narrow(it->path().filename().wstring());
-          const bool ours = name.size() == 20 && name.compare(16, 4, ".jpg") == 0;
-          const bool tmp = name.size() == 24 && name.compare(16, 8, ".jpg.tmp") == 0;
-          if ((ours && !keep.count(name)) || tmp) { std::error_code e2; std::filesystem::remove(it->path(), e2); }
-        }
+        prune(sh->dir, j.keep);
       }
     } catch (...) { /* one picture lost; the next goes on */ }
   }

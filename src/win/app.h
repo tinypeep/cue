@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <climits>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <unordered_map>
@@ -27,6 +28,7 @@
 #include "../core/colour_pace.h"
 #include "../core/poll_pace.h"
 #include "../core/episode_advance.h"
+#include "../core/home_folder.h"
 #include "../core/queue.h"
 #include "../core/media_geometry.h"
 #include "../core/device_tier.h"
@@ -54,6 +56,7 @@
 #include "single_instance.h"
 #include "media_controls.h"
 #include "sound_parts.h"
+#include "sub_sync.h"
 #include "../ui/music_light.h"
 #include "remote_scene.h"
 #include "taskbar_buttons.h"
@@ -78,8 +81,8 @@ class App {
   static void engine_waited(const char* what, const char* name, double ms);  // (19h: Mpv's synchronous calls, timed)
  private:
   enum class Mode { Home, Play };
-  enum : UINT { WM_APP_MPV = WM_APP + 1, WM_APP_ENGINE = WM_APP + 2, WM_APP_RECENTS = WM_APP + 3, WM_APP_THUMB = WM_APP + 4, WM_APP_MOUSE = WM_APP + 5, WM_APP_OPEN_FILES = WM_APP + 6, WM_APP_LEFT_DOWN = WM_APP + 7, WM_APP_LEFT_UP = WM_APP + 8, WM_APP_RIGHT_UP = WM_APP + 9, WM_APP_VSYNC = WM_APP + 10, WM_APP_UPDATE = WM_APP + 11, WM_APP_REMOTE = WM_APP + 12, WM_APP_QUEUE_CANCEL = WM_APP + 13, WM_APP_WHEEL = WM_APP + 14, WM_APP_MEDIA_BUTTON = WM_APP + 15, WM_APP_HOME_THUMB = WM_APP + 16, WM_APP_SOUND_PARTS = WM_APP + 17, WM_APP_DISK_CHECK = WM_APP + 18, WM_APP_LAN = WM_APP + 19, WM_APP_OGG_KIND = WM_APP + 20, WM_APP_FILE_KINDS = WM_APP + 21 };
-  enum : UINT_PTR { T_ANIM = 1, T_POLL = 2, T_WAKE = 3, T_SAVE = 4, T_THUMB = 5, T_PERSIST = 6, T_GEOM = 7, T_PREVIEW = 8, T_FINE = 9, T_MAINTENANCE = 10, T_REMOTE = 11, T_REMOTE_START = 12, T_NEXT = 13, T_NEWS = 14, T_FOLDER = 15, T_QUEUE = 16, T_VOLUME = 17, T_REMOTE_PATH = 18, T_SEEK_FADE = 19, T_HOME_SHOT = 20, T_HELPER_REST = 21, T_LIST_HOLD = 22, T_PRELOAD = 23, T_SKIP_DIP = 24, T_SHAPE_WAIT = 25, T_SHELL_BATCH = 26, T_AUDIO_DEVICE = 27, T_MEMORY_BACK = 28 };
+  enum : UINT { WM_APP_MPV = WM_APP + 1, WM_APP_ENGINE = WM_APP + 2, WM_APP_RECENTS = WM_APP + 3, WM_APP_THUMB = WM_APP + 4, WM_APP_MOUSE = WM_APP + 5, WM_APP_OPEN_FILES = WM_APP + 6, WM_APP_LEFT_DOWN = WM_APP + 7, WM_APP_LEFT_UP = WM_APP + 8, WM_APP_RIGHT_UP = WM_APP + 9, WM_APP_VSYNC = WM_APP + 10, WM_APP_UPDATE = WM_APP + 11, WM_APP_REMOTE = WM_APP + 12, WM_APP_QUEUE_CANCEL = WM_APP + 13, WM_APP_WHEEL = WM_APP + 14, WM_APP_MEDIA_BUTTON = WM_APP + 15, WM_APP_HOME_THUMB = WM_APP + 16, WM_APP_SOUND_PARTS = WM_APP + 17, WM_APP_DISK_CHECK = WM_APP + 18, WM_APP_LAN = WM_APP + 19, WM_APP_OGG_KIND = WM_APP + 20, WM_APP_FILE_KINDS = WM_APP + 21, WM_APP_SUB_SYNC = WM_APP + 22, WM_APP_HOME_FOLDER = WM_APP + 23 };
+  enum : UINT_PTR { T_ANIM = 1, T_POLL = 2, T_WAKE = 3, T_SAVE = 4, T_THUMB = 5, T_PERSIST = 6, T_GEOM = 7, T_PREVIEW = 8, T_FINE = 9, T_MAINTENANCE = 10, T_REMOTE = 11, T_REMOTE_START = 12, T_NEXT = 13, T_NEWS = 14, T_FOLDER = 15, T_QUEUE = 16, T_VOLUME = 17, T_REMOTE_PATH = 18, T_SEEK_FADE = 19, T_HOME_SHOT = 20, T_HELPER_REST = 21, T_LIST_HOLD = 22, T_PRELOAD = 23, T_SKIP_DIP = 24, T_SHAPE_WAIT = 25, T_SHELL_BATCH = 26, T_AUDIO_DEVICE = 27, T_MEMORY_BACK = 28, T_SUB_SYNC = 29, T_HOME_FOLDER = 30, T_WARM = 31, T_CLOSE_GAIN = 32 };
 
   HINSTANCE inst_ = nullptr;
   HWND hwnd_ = nullptr, video_ = nullptr;
@@ -175,7 +178,7 @@ class App {
   // picture's rects on screen. Without a ghost, the plain flight (out of sight while it changes
   // size, then a spring into the corner)
   struct MiniFx {
-    bool on = false, cloaked = false, entering = false, ghost = false; int stage = 0; double t0 = 0, rise = 0.14, dur = 0.45, hold = 0.08; RECT to{}, from{}, gto{};
+    bool on = false, entering = false, ghost = false; int stage = 0; double t0 = 0, rise = 0.14, dur = 0.45, hold = 0.08; RECT to{}, from{}, gto{};
     RECT here{};       // (a song on its way in) where the full player was: the still layer's place at the start
     double cell0 = 0;  // its pixels' size on screen then (the live picture's pixels start from it)
     bool still_tried = false;   // the engine asked for its picture of the window (a frame or two before the switch)
@@ -197,7 +200,7 @@ class App {
   SeekFade seek_fade_;
   void seek_soft(std::vector<std::string> cmd);
   bool step_seek_fade(double t);
-  void cancel_seek_fade();
+  void cancel_seek_fade(bool restore = true);  // restore: the gain back to 1 (false: the caller takes it from where it is)
   void step_hidden_playback(double t);
   bool start_mini_fx(bool entering);
   void end_mini_fx(bool apply = true);  // apply: a switch still pending happens now (else it is dropped)
@@ -254,6 +257,22 @@ class App {
   // engine's options (engine_device_, the engine thread's until WM_APP_ENGINE, like engine_cfg_),
   // then copied for the UI thread in on_engine_ready
   DeviceTier engine_device_, device_;
+  // the shader warm-up (shader_warm.h, app_warm.cpp): asked once a session, at the home
+  void sync_watch_drops();  // app_sync.cpp
+  double sync_drops0_ = -1, drops_ = 0, delayed_ = 0;
+  void warm_shaders_check();
+  void warm_shaders_stop(const char* why);
+  void warm_watch_drops();
+  double warm_drops0_ = -1;
+  std::vector<double> warm_drop_at_;  // the seconds in which a film lost frames beside it
+  bool warm_retry_ = false;
+  bool warm_held_ = false;
+  void warm_hold(bool hold);
+  bool warm_should_hold() const;
+  HANDLE warm_proc_ = nullptr, warm_job_ = nullptr;
+  double warm_t0_ = 0;
+  int warm_looks_ = 0;
+  bool warm_asked_ = false;
   HANDLE engine_thread_ = nullptr, engine_go_ = nullptr;
   bool engine_log_ = false, engine_failed_ = false;  // --log: routine steps too (see trace)
   bool maintenance_started_ = false;
@@ -329,6 +348,7 @@ class App {
   MpvFraming framing_sent_{1e9, 0, 0};
   MusicView music_view_target() const;
   bool step_music_view(double t);          // a new look or composition for the playing song
+  void frame_for_new_size(bool now);       // WM_SIZE: a song's framing for the new size, before the engine's window takes it
   bool music_reopening_ = false;  // the load in progress is that same song, opened again
   bool music_intro_ = false;
   bool last_was_music_ = false;   // the file before this one was a song (a song that follows keeps the UI)      // the next playback start reveals a new song through the pixels
@@ -396,6 +416,33 @@ class App {
   VideoShape last_shape_{};  // the last file's measure from the engine (see video_geometry_reply)
   int black_w_ = -1, black_h_ = -1;  // the size the black canvas was last painted at, while the home waits to enter
   void refresh_recents(bool check = true);
+  void set_show_recents(bool on);
+  // "apagar histórico" (1.4.2): undone from its own line while the ··· menu stays open
+  void erase_history();
+  void undo_erase();
+  void erase_commit(bool closing = false);
+  bool erase_pending_ = false;
+  std::vector<RecentItem> erase_before_;
+  std::vector<TrackSync> erase_syncs_before_;
+  // (1.4.2, "mostrar uma pasta": app_home_folder.cpp) the folder on the home, read on a worker
+  // (never while drawing): when it is chosen or turned on, when the home comes back, when Cue is
+  // brought forward (at most every 5 s), when a drive comes or goes; gone, looked for every 15 s
+  // while the home is in view. Nothing watches it in between
+  home_folder::Scan home_dir_scan_;
+  bool home_dir_read_ = false;   // an answer for the folder chosen now
+  bool home_dir_slow_ = false;   // the first answer is taking a while: "lendo a pasta…"
+  bool home_dir_busy_ = false, home_dir_again_ = false;
+  unsigned home_dir_gen_ = 0;
+  double home_dir_asked_ = -100;
+  std::set<std::string> home_folder_fresh_;  // (normalized) the folder's files shown that Cue never opened
+  // (1.4.2) with the recents hidden from the home, a folder chosen takes the column by itself
+  bool home_folder_shown() const { return (store_.home_folder_on || !store_.show_recents) && !store_.home_folder.empty(); }
+  void read_home_folder(bool force);
+  void on_home_folder(struct HomeFolderJob* job);
+  void on_home_folder_timer();
+  void choose_home_folder();
+  void set_home_folder_on(bool on);
+  void forget_home_folder();
   void resolve_props();
   // timeline previews
   ThumbClient thumbs_;  // previews + film colour, decoded in a background helper process
@@ -457,6 +504,9 @@ class App {
   HomeShot home_shot_now_;
   uint32_t home_shot_session_ = 0, home_shot_id_ = 0;
   bool home_shot_retried_ = false;  // no picture where it was asked: its start is tried once
+  // (1.4.2) a picture that showed nothing (black): a few other places are tried (home_shot_retry_time)
+  int home_shot_dark_tries_ = 0;
+  double home_shot_first_ = 0, home_shot_dur_ = 0;
   bool home_shot_busy_ = false;
   // the home's "configurações": the player's Settings panel drawn over the home (see draw_home_settings)
   bool home_settings_ = false;
@@ -476,7 +526,6 @@ class App {
   void next_home_shot();
   void on_home_shot(ThumbMsg* m);
   void stop_home_shots();
-  std::string observed_path_;
   bool has_background_box_ = false;
   void save_state();   // debounced: sliders and drags do not write on every step
   void save_now(bool synchronous = false);
@@ -496,7 +545,10 @@ class App {
   void finish_frame_shots();  // (closing: the frames still on their way, a moment for them)
   bool eof_ = false;         // paused on the last frame (play starts over)
   void set_ui_scale(int v);
-  void apply_language(bool relayout);  // resolve and apply the interface language
+  void apply_language(bool relayout);
+  std::string sub_languages() const;
+  void auto_subs();
+  double sub_auto_at_ = -10;  // when Cue chose a film's subtitle itself (its echo is not a choice by hand)  // resolve and apply the interface language
   void set_language_pref(int lang);    // -1 automatic (follow Windows), else i18n::Lang
   // updates from GitHub Releases: checked every 3 days in the background, or when asked
   enum class Upd { Idle, Checking, Available, Downloading, Launching };
@@ -516,10 +568,8 @@ class App {
   // the film's atmosphere: sampled from the preview engine (never the playback one)
   Ambient ambient_;
   ColorSmoother accent_sm_;
-  LightBreath zone_sm_[FrameColors::kZones];    // the halo's zones, each a breath (17/11)
-  LightFlow light_flow_;                        // ... heading for colours that flow between samples (17/11)
+  LightFlow light_flow_;                        // the halo's zones: followed at their pace, a new shot on a spring (27/11)
   double light_every_ = 1.5;                    // film seconds until the next colour sample (LightFlow)
-  double zone_tau_ = 0.225;                     // the breath's pace for its last colours (LightTiming)
   FrameColors light_pending_{};                  // colours asked ahead, waiting for the film to get there
   double light_pending_t_ = -1;
   bool light_pending_on_ = false;
@@ -536,8 +586,8 @@ class App {
   std::string song_slowest_what_;
   void watch_song_open(UINT m, WPARAM w, double t0);
   void set_home_covers(bool on);  // the subtitle's colours under a panel (PlayView::wanted_subtitle_dim)
-  Rgb accent_target_{255, 255, 255}, zone_target_[FrameColors::kZones]{};
-  double accent_k_target_ = 0, zone_light_target_[FrameColors::kZones]{};
+  Rgb accent_target_{255, 255, 255};
+  double accent_k_target_ = 0;
   double accent_want_ = -1, accent_req_t_ = -10;
   ColourPace colour_pace_;  // the colours' interval follows what a sample costs this film (core/colour_pace.h)
   double accent_media_t_ = -1;
@@ -638,6 +688,50 @@ class App {
   double sound_due_ = -1;
   int sound_tries_ = 0;
   void refresh_skip_parts();
+  // (1.4.2, "sincronia") the subtitle's timing, kept per track, and the automatic that hears the
+  // film to set it (app_sync.cpp; the helper and its arithmetic in sub_sync.h)
+  SubSyncer sub_syncer_;
+  struct SyncRun {
+    uint64_t id = 0;
+    std::string path, track;  // the film and the track (sync_key) it was asked for
+    bool asked = false, whole = false, by_key = false;  // by_key: the `a` key (says when it is not sure)
+    bool touched = false;     // the person moved the delay meanwhile: their choice stands
+    std::string print;        // what the track was when it was asked (sub_sync_cache.h)
+  } sync_run_;
+  bool sync_running_ = false;
+  uint64_t sync_seq_ = 0;
+  std::string sync_track_;     // the track whose timing is on now ("" none)
+  bool sync_text_ = false;     // its kind was known as text (it comes a moment after the track)
+  int sync_phase_ = 0;         // as PlayInput::sub_sync_phase
+  double sync_speed_ = 1;      // sub-speed as set
+  double sync_expect_ = NAN;   // a sub-delay we set ourselves (its echo is not a choice)
+  std::set<std::string> sync_tried_;  // tracks heard on their own this session (path + track)
+  struct SyncUndo {
+    bool ok = false;
+    std::string path, track;
+    bool had = false;          // the track had a timing of its own before
+    TrackSync before;
+    int64_t sid = 0;           // the track to go back to when a corrected copy took its place
+    std::string copy;          // that copy (its track is removed)
+  } sync_undo_;
+  std::string sync_key(int64_t sid) const;   // "file:<path>" / "id:<n>:<lang>"; "" none
+  const Track* sync_sub() const;              // the subtitle track shown
+  TrackSync* sync_entry(const std::string& track, bool create);
+  void sync_track_changed();
+  void sync_schedule();
+  void sync_view();
+  void sync_set(double delay, double speed);
+  void sync_start(bool asked, bool whole, bool by_key);
+  void sync_look();
+  void sync_cancel();
+  void sync_answer(SubSyncer::Answer* a);
+  void sync_undo();
+  void sync_mode(bool automatic);
+  void sync_delay_changed(double v);
+  void sync_dress_copies(std::vector<Track>& subs, int& external);
+  std::string sync_print(const std::string& track) const;  // what a track is now (sub_sync_cache.h), "" unknown
+  bool sync_due(const std::string& track);   // the automatic may look at this track on its own
+  void sync_tidy();                          // the corrected copies' rotation (at start)
   // the skip's passage: picture and sound dim out (0.16 s), the jump, then back (0.24 s) once the
   // engine plays again. Only the engine's own brightness and gain move: nothing is drawn.
   int dip_stage_ = 0;  // 1 out, 2 waiting for the new place, 3 in
@@ -739,6 +833,7 @@ class App {
   bool step_sub_fx(double t, double dt);
   double scale_for(int cw, int ch, int choice) const;  // DPI + window + choice
   double play_scale(int choice) const;                 // the player's: portrait and music framed close raise it
+  double play_scale_from(double base, int choice) const;  // (1.4.2) the same, from a given interface scale
   void rescale();   // a new interface scale: laid out again as for a new size
   void relayout();  // the window's size or scale changed: everything measured in them, music's framing too
   void refresh_ui_scale();
@@ -800,6 +895,12 @@ class App {
   bool home_closing_ = false, close_stopped_ = false, close_gain_pending_ = false, close_hid_subs_ = false;
   bool open_hid_subs_ = false;  // a film's subtitles held until its picture opens (release_open_subs)
   double close_gain_ = 1;
+  // the close's sound: its own fine timer from when Esc was pressed (it used to step once a
+  // picture frame, a fifth of the level at a time: a crackle as the song left; 28/11)
+  double close_t0_ = -1;
+  static constexpr double kCloseSound = 0.22;  // (the closing iris' own length)
+  void step_close_gain();
+  void load_soft(const std::string& path, bool sounding);
   void close_to_home();
   void stop_to_home();
   bool step_close_to_home(double t);

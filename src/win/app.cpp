@@ -1,4 +1,5 @@
 #include "app.h"
+#include "../core/track_lang.h"
 #include "../core/detached_thread.h"
 #include "../core/oom_guard.h"
 #include "sub_sample.h"
@@ -74,8 +75,8 @@ void frame_saved_sound() {
   PlaySoundA(wav.data(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
 }
 enum Obs : uint64_t {
-  O_PAUSE = 1, O_TIME, O_DUR, O_VOL, O_MUTE, O_TRACKS, O_SID, O_AID, O_SUBDELAY, O_SUBVIS, O_IDLE, O_PATH, O_SUBTEXT, O_SPEED,
-  O_VIDEO_PARAMS, O_HWDEC, O_EOF, O_OSDW, O_OSDH, O_CHAPTERS, O_AO, O_AUDIO_DEVICES
+  O_PAUSE = 1, O_TIME, O_DUR, O_VOL, O_MUTE, O_TRACKS, O_SID, O_AID, O_SUBDELAY, O_SUBVIS, O_IDLE, O_SUBTEXT, O_SPEED,
+  O_VIDEO_PARAMS, O_HWDEC, O_EOF, O_OSDW, O_OSDH, O_CHAPTERS, O_AO, O_AUDIO_DEVICES, O_DROPS, O_DELAYED
 };
 constexpr uint64_t kReplySeek = 100, kReplyOverlay = 1000, kReplyOverlayRemove = 2000;  // +layer (frames saved: 1 << 45 + n)
 constexpr uint64_t kReplyAudioAdd = 105;
@@ -98,6 +99,7 @@ const char* kBindings[][2] = {
     {"m", "m"},                  {"M", "m"},             {"f", "f"},                   {"F", "f"},
     {"s", "s"},                  {"S", "s"},             {"z", "z"},                   {"Z", "z"},
     {"x", "x"},                  {"X", "x"},             {"Ctrl+o", "c_o"},            {"Ctrl+O", "c_o"},
+    {"a", "a"},                  {"A", "a"},  // (1.4.2: this film's subtitle lined up now)
     {"Ctrl+v", "c_v"},           {"Ctrl+V", "c_v"},      {"MBTN_LEFT", "mb_left"},     {"MBTN_RIGHT", "mb_right"},
     {"WHEEL_UP", "wheel_up"},    {"WHEEL_DOWN", "wheel_down"}, {"MBTN_LEFT_DBL", "ignore"}, {"PLAYPAUSE", "space"},
     {"PLAY", "space"},           {"PAUSE", "space"},     {"MUTE", "ignore"},                {"VOLUME_UP", "ignore"},
@@ -548,7 +550,12 @@ bool App::init(HINSTANCE inst, const std::vector<std::string>& args, int show) {
   // the list waits a moment for the pictures already on disk (read from now on, while the window
   // is made), so they come in with it instead of one by one over their stand-ins
   home_.covers = store_.home_covers;
-  if (pending_open_.empty() && !onboarding_ && !store_.recents.empty() && store_.home_covers) {  // (a list of words has no pictures to wait for)
+  home_.show_recents = store_.show_recents;
+  dialogs_add_to_recent(store_.show_recents);
+  // (1.4.2) a folder shown: read now, on its worker; the list waits for it too (at most kListHold)
+  const bool folder_wait = pending_open_.empty() && !onboarding_ && home_folder_shown();
+  if (folder_wait) { list_waits_for_.insert(std::string("\x01") + "folder"); read_home_folder(true); }
+  if (pending_open_.empty() && !onboarding_ && ((!store_.recents.empty() && store_.home_covers) || folder_wait)) {  // (a list of words has no pictures to wait for)
     home_.hold_list(now(), kListHold);
     SetTimer(hwnd_, T_LIST_HOLD, (UINT)(kListHold * 1000), nullptr);
   }
@@ -782,13 +789,14 @@ bool App::start_engine() {
   auto shader_cache = data_dir_ / "shader-cache";
   CreateDirectoryW(shader_cache.c_str(), nullptr);
   o("gpu-shader-cache-dir", narrow(shader_cache.wstring()));
-  wchar_t loc[LOCALE_NAME_MAX_LENGTH] = {};
-  GetUserDefaultLocaleName(loc, LOCALE_NAME_MAX_LENGTH);
-  std::string lang = narrow(loc);  // "pt-BR"
-  std::string base = lang.substr(0, lang.find('-'));
-  // the language picked by hand last time comes first, then the system's, then the usual ones
-  o("slang", (engine_cfg_.slang.empty() ? "" : engine_cfg_.slang + ",") + lang + "," + base + ",por,pob,en,eng");
+  // subtitles: the language picked by hand last time, then Cue's own language, then Windows'
+  // region, then English (see track_lang.h). The sound: the film's own (its original, as it is
+  // flagged), unless a language was picked by hand before
+  o("slang", sub_languages());
   if (!engine_cfg_.alang.empty()) o("alang", engine_cfg_.alang);
+  // (which one a film opens with, on or off, is Cue's: auto_subs, once its tracks are known. 24/11:
+  // the engine's "subs-with-matching-audio" turned off an English film's English subtitles for
+  // a Brazilian, the English ones being only the last resort of the order)
   o("audio-pitch-correction", "yes");  // other speeds keep natural voices
   o("screenshot-format", "png");
   o("screenshot-png-compression", "5");
@@ -816,10 +824,13 @@ bool App::start_engine() {
   mpv_.observe("track-list", MPV_FORMAT_NODE, O_TRACKS);
   mpv_.observe("sid", MPV_FORMAT_STRING, O_SID);
   mpv_.observe("aid", MPV_FORMAT_STRING, O_AID);
+  // the film's lost frames, said by the engine when they change (sync_watch_drops: never asked
+  // from the window's thread, which waited up to 42 ms for each answer, the author's log, 26/11)
+  mpv_.observe("frame-drop-count", MPV_FORMAT_DOUBLE, O_DROPS);
+  mpv_.observe("vo-delayed-frame-count", MPV_FORMAT_DOUBLE, O_DELAYED);
   mpv_.observe("sub-delay", MPV_FORMAT_DOUBLE, O_SUBDELAY);
   mpv_.observe("sub-visibility", MPV_FORMAT_FLAG, O_SUBVIS);
   mpv_.observe("idle-active", MPV_FORMAT_FLAG, O_IDLE);
-  mpv_.observe("path", MPV_FORMAT_STRING, O_PATH);
   mpv_.observe("sub-text", MPV_FORMAT_STRING, O_SUBTEXT);
   mpv_.observe("speed", MPV_FORMAT_DOUBLE, O_SPEED);
   mpv_.observe("hwdec-current", MPV_FORMAT_STRING, O_HWDEC);
@@ -865,9 +876,12 @@ void App::on_engine_ready(bool ok) {
   mpv_ok_ = true;
   vol_now_ = engine_cfg_.volume;  // where the engine started (the volume's glides start from it)
   device_ = engine_device_;  // read on the engine thread; ours from here on
+  sub_syncer_.init(data_dir_.wstring(), hwnd_, WM_APP_SUB_SYNC, device_);  // (the subtitle's sync, 1.4.2)
+  sync_tidy();  // (its corrected copies' rotation: sub_sync_cache.h)
   refresh_display_rate();    // the interface's picture rate for this graphics
   play_.in.iris_engine = true;  // the opening iris is the video shader's from now on
   drain_mpv();  // whatever the engine said while it was starting
+  SetTimer(hwnd_, T_WARM, 1500, nullptr);  // the shader warm-up, if one is due (app_warm.cpp)
   if (!pending_open_.empty()) {
     auto p = pending_open_; pending_open_.clear();
     // (18h, 17/11, varredura: what Cue was started with is handed over like a file from Explorer: a
@@ -1195,7 +1209,6 @@ bool App::step_mini_fx(double t) {
       mini_fx_.cell0 = snap_px(0.6, ch_);
       if (ghost_.begin(inst_, hwnd_, from, room ? still_.hwnd() : nullptr)) {
         set_cloak(true);
-        mini_fx_.cloaked = true;
         mini_fx_.ghost = true;
         geom_.on = false;
         mini_switch(mini_fx_.entering);
@@ -1226,7 +1239,6 @@ bool App::step_mini_fx(double t) {
     // out of sight for 80 ms while the window changes size: the engine draws at the new size
     // (two or three frames, even in 4K) before anyone sees it
     set_cloak(true);
-    mini_fx_.cloaked = true;
     geom_.on = false;
     mini_switch(mini_fx_.entering);
     set_snap(0.12, snap_px(0.6, ch_), 0.0);
@@ -1237,7 +1249,6 @@ bool App::step_mini_fx(double t) {
   if (mini_fx_.stage == 1) {
     if (t - mini_fx_.t0 < mini_fx_.hold) return true;
     set_cloak(false);
-    mini_fx_.cloaked = false;
     mini_fx_.stage = 2;
     mini_fx_.t0 = t;
     if (mini_fx_.entering) {  // into the corner, on a spring, only moving (its size is already right)
@@ -1291,8 +1302,7 @@ bool App::step_mini_fx(double t) {
       ghost_.place(mini_fx_.gto);
       end_snap();
       set_cloak(false);  // the window shows where the picture is; the picture goes next frame
-      mini_fx_.cloaked = false;
-      mini_fx_.stage = 3;
+        mini_fx_.stage = 3;
     }
     return true;
   }
@@ -1378,7 +1388,7 @@ void App::say(const std::string& text) {
     // toast stood to the left of a maximised home)
     if (play_.in.w != cw_ || play_.in.h != ch_) {
       play_.set_base_scale(s_); play_.resize(cw_, ch_, play_scale(store_.ui_scale));
-      play_.move_over_home(home_.settings_anchor());
+      play_.move_over_home(home_.settings_anchor(), home_.settings_beside(), home_.settings_column());
     }
     play_.toast(text, nullptr, t);
   }
@@ -1894,7 +1904,12 @@ void App::drain_mpv() {
           log("song plays (open " + std::to_string((int)((now() - open_started_) * 1000)) + "ms)");
           if (song_watch_until_ > 0) song_watch_until_ = std::min(song_watch_until_, now() + 1.5);
         }
-        if (seek_fade_.stage == 2) { seek_fade_.stage = 3; seek_fade_.t0 = now(); step_seek_fade(now()); }  // the new place: breathe back in
+        if (seek_fade_.stage == 2) {  // the new place: breathe back in
+          // (unless the sound was given back meanwhile, as the card's turn does for its next song:
+          // breathing in from silence then would be a drop, 28/11)
+          if (switch_gain_ > 0.5) { seek_fade_ = {}; KillTimer(hwnd_, T_SEEK_FADE); }
+          else { seek_fade_.stage = 3; seek_fade_.t0 = now(); step_seek_fade(now()); }
+        }
         audio_switch_restart();
         // the card: the new cover turns in, a beat after the song starts (the engine holds its
         // redraws for 0.1 s after a start: the turn's quick first part was lost there, a jump)
@@ -1933,6 +1948,7 @@ void App::drain_mpv() {
     }
   }
   if (news) poll_fast();  // the engine said something (more than its clock): the poll is at full pace again
+  if (news) sync_track_changed();  // (another subtitle track or film: its own timing, 1.4.2)
   if (mode_ == Mode::Play && next_advance_.return_home(media_idle_, loaded_)) go_home();
   if (processed > 128) wake_mpv(); // return to input between large event batches
   // a layer that changed while its previous picture was in flight goes out now
@@ -1994,6 +2010,8 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
         try_start_iris();
       }
       break;
+    case O_DROPS: drops_ = dbl(0); break;
+    case O_DELAYED: delayed_ = dbl(0); break;
     case O_DUR:
       { const double d = dbl(0); in.dur = std::isfinite(d) ? std::clamp(d, 0.0, 1e9) : 0.0; }
       refresh_skip_parts();  // (a chapter running to the end waits for the film's length)
@@ -2008,7 +2026,7 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
     case O_MUTE: in.muted = flag(false); store_.muted = in.muted; break;
     case O_SUBDELAY:
       in.sub_delay = dbl(0);
-      if (loaded_) if (RecentItem* r = store_.find(path_)) { r->sub_delay = in.sub_delay; save_state(); }
+      sync_delay_changed(in.sub_delay);  // (kept per track since 1.4.2: app_sync.cpp)
       break;
     case O_SUBVIS:
       if (snap_.subs_hidden) break;  // the snap hid them for a moment; the person's choice stands
@@ -2038,7 +2056,8 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
       // a choice made by hand (not the engine's pick at load) is remembered for the file,
       // and its language becomes the preferred one for the next files
       // (audio is never chosen "off" by hand: a "no" is the engine losing its device, not a choice)
-      if (loaded_ && tracks_applied_ && !amix_ && !(id == O_AID && idv == 0) && now() - loaded_at_ > 1.0 && what_until_ < 0 && now() - what_restored_at_ > 1.5) {
+      if (loaded_ && tracks_applied_ && !amix_ && !(id == O_AID && idv == 0) && now() - loaded_at_ > 1.0 && what_until_ < 0 && now() - what_restored_at_ > 1.5 &&
+          !(id == O_SID && now() - sub_auto_at_ < 1.5)) {
         if (RecentItem* r = store_.find(path_)) {
           std::string lang;
           for (auto& t : id == O_SID ? in.subs : in.audios) if (t.id == idv) lang = t.lang;
@@ -2129,6 +2148,7 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
         if (t.type == "audio") in.all_audio.push_back(t);
         if (t.type == "audio" && can_decode(t)) in.audios.push_back(t);  // (one the engine cannot play is not offered)
       }
+      sync_dress_copies(in.subs, ext);  // (a sync's corrected copy shows as the track it stands for)
       bool kind_changed = kind != in.kind;
       in.kind = kind;
       if (loaded_ && ext > ext_subs_ && now() - loaded_at_ > 1.5) play_.toast("CC", "check", now(), true);  // CC ✓
@@ -2142,7 +2162,6 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
       media_idle_ = flag(false); // decide after the event batch, including END_FILE/EOF
 
       break;
-    case O_PATH: observed_path_ = str(); break;
     case O_EOF: {
       bool e = flag(false);
       if (e && !eof_ && loaded_) {
@@ -2152,6 +2171,7 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
         const bool short_end = !audio_only_ && stopped_short(in.time, in.dur);
         if (short_end) log("the film stopped at " + std::to_string((int)in.time) + " s of " + std::to_string((int)in.dur) + " s: its place is kept");
         store_.set_position(path_, short_end ? in.time : 0, in.dur);
+        if (!short_end) if (RecentItem* r = store_.find(path_)) r->ended = true;  // (its sync copies may go: sub_sync_cache.h)
         save_state();
         play_.activity(now());
         // the remote's sleep timer said "at the end of this episode"; else, with a phone in
@@ -2171,6 +2191,9 @@ void App::on_property(uint64_t id, const mpv_event_property* p) {
 void App::apply_media_tracks() {
   tracks_applied_ = true;
   const RecentItem* r = store_.find(path_);
+  // nothing chosen by hand for this file's subtitles: Cue's own choice, once the sound is settled
+  // (on whichever way this returns)
+  struct Then { App* a; bool due; ~Then() { if (due) a->auto_subs(); } } then{this, !(r && r->sid >= 0) && !audio_only_};
   // all the tracks together: when chosen for this file before, or when the file is plainly a
   // recording in parts and nothing was chosen for it yet (said once, changed in the audio menu)
   if (play_.in.audios.size() >= 2) {
@@ -2206,6 +2229,24 @@ void App::apply_media_tracks() {
   };
   pick(play_.in.subs, r->sid, r->sid_lang, "sid");
   if (!audio_only_ && r->aid > 0) pick(play_.in.audios, r->aid, r->aid_lang, "aid");  // never "no audio" from memory
+}
+
+// A film with no subtitle chosen for it by hand: on, in the person's order, unless it is heard in
+// their own language (dubbed, or made there): then only a forced track, or none (track_lang.h)
+void App::auto_subs() {
+  if (play_.in.subs.empty()) return;
+  const RecentItem* r = store_.find(path_);
+  int64_t aid = r && r->aid > 0 ? r->aid : play_.in.aid;
+  std::string heard;
+  for (const Track& t : play_.in.audios) if (t.id == aid || (aid <= 0 && t.selected)) { heard = t.lang; break; }
+  wchar_t loc[LOCALE_NAME_MAX_LENGTH] = {};
+  GetUserDefaultLocaleName(loc, LOCALE_NAME_MAX_LENGTH);
+  const std::vector<std::string> mine = {i18n::tag(i18n::language()), narrow(loc)};
+  const int64_t id = track_lang::choose_sub(play_.in.subs, heard, sub_languages(), mine);
+  if (id == play_.in.sid) return;
+  sub_auto_at_ = now();  // (the engine's echo of it is Cue's choice, not the person's)
+  mpv_.set_async("sid", id == 0 ? std::string("no") : std::to_string(id));
+  trace(std::string("subtitles chosen: ") + (id == 0 ? "none" : "track " + std::to_string(id)) + (heard.empty() ? "" : ", sound in " + heard));
 }
 
 void App::pick_subs_only(const RecentItem* r) {
@@ -2411,7 +2452,10 @@ bool App::change_audio_graph(const std::string& graph, int64_t single_track) {
 }
 
 void App::cancel_audio_switch() {
-  if (!audio_switch_.stage) { set_switch_gain(1); return; }  // never left quiet
+  // never left quiet; but not over a fade that is on its way (28/11: a second arrow press while
+  // the first jump was silent put the sound back at full for a moment, then the fade went on
+  // from silence: a pop at every quick step; and a song starting from silence, load_soft)
+  if (!audio_switch_.stage) { if (!seek_fade_.stage && !home_closing_ && !dip_stage_) set_switch_gain(1); return; }
   // a song being opened again is already on its way: a seek now would land on the old one
   if (audio_switch_.reopen && (audio_switch_.stage == 3 || audio_switch_.stage == 4) && now() - audio_switch_.at < 8) return;
   music_reopening_ = false;
@@ -2589,11 +2633,11 @@ bool App::step_seek_fade(double t) {
   return f.stage != 0;
 }
 
-void App::cancel_seek_fade() {
+void App::cancel_seek_fade(bool restore) {
   const bool active = seek_fade_.stage != 0;
   seek_fade_ = {};
   KillTimer(hwnd_, T_SEEK_FADE);
-  if (active) set_switch_gain(1);
+  if (active && restore) set_switch_gain(1);
 }
 
 // Playback transitions must finish even when no window frames are requested.
@@ -3176,6 +3220,32 @@ bool App::step_music_view(double t) {
     update_blur_cloud();
   }
   return moving;
+}
+
+// WM_SIZE, a song on screen: its zoom and pan for the window's new size, from the view it has
+// now (window pixels, which still mean the same place in the bigger or smaller window). A view
+// that would leave none of the picture in the window (a stale one) gives way to this frame's
+// own. `now`: said and waited for (a jump: maximized, restored, snapped), else on its way.
+void App::frame_for_new_size(bool now_) {
+  if (!audio_only_ || !cover_scene_ || cw_ <= 0 || ch_ <= 0 || !mpv_ok_) return;
+  MusicView v = play_.in.music_view;
+  const MusicVisible vis = music_visible(music_scene_, v, cw_, ch_);
+  if (v.f <= 0 || vis.w < 8 || vis.h < 8) { v = music_view(music_scene_, music_frame_, cw_, ch_, ch_); v.frame = music_frame_; }
+  if (v.f <= 0) return;
+  const MpvFraming m = mpv_framing(music_scene_, v, cw_, ch_);
+  if (!std::isfinite(m.zoom) || !std::isfinite(m.pan_x) || !std::isfinite(m.pan_y)) return;
+  framing_sent_ = m;
+  char b[3][32];
+  std::snprintf(b[0], 32, "%.5f", m.zoom); std::snprintf(b[1], 32, "%.6f", m.pan_x); std::snprintf(b[2], 32, "%.6f", m.pan_y);
+  if (now_) {
+    mpv_.set("video-zoom", b[0]);
+    mpv_.set("video-pan-x", b[1]);
+    mpv_.set("video-pan-y", b[2]);
+  } else {
+    mpv_.set_async("video-zoom", b[0]);
+    mpv_.set_async("video-pan-x", b[1]);
+    mpv_.set_async("video-pan-y", b[2]);
+  }
 }
 
 // The engine's picture as it comes (a film, or a song with no picture of its own).
@@ -3768,6 +3838,7 @@ void App::configure_audio_mode() {
     // the captions under the cover: the tags when there are some, else the file's own name
     std::string title = mpv_.get_string("metadata/by-key/title"), artist = mpv_.get_string("metadata/by-key/artist"),
                 album = mpv_.get_string("metadata/by-key/album");
+    const std::string by = artist;  // (the strip shows who alone: 28/11)
     // under the title: who, and from which album, when the file says
     if (!album.empty() && album != title) artist = artist.empty() ? album : artist + " \xc2\xb7 " + album;
     if (title.empty()) {
@@ -3776,6 +3847,7 @@ void App::configure_audio_mode() {
       if (dot != std::string::npos && dot > 0) title.resize(dot);
     }
     play_.in.music_title = title;
+    play_.in.music_by = by;
     play_.in.music_artist = artist;
   }
   if (waveform_fallback_) { frame_plain(); play_.in.cover_scene = false; }  // (no picture of its own: nothing to frame)
@@ -3850,7 +3922,7 @@ void App::on_file_loaded() {
   home_glide_pending_ = false;  // (a file opened before the home's glide began: its own shape decides)
   // a close to the home that a new file interrupted left the engine's gain down: the last
   // file's sound is gone now, so it comes back for this one
-  if (close_gain_pending_ && !home_closing_) { close_gain_pending_ = false; set_switch_gain(1); }
+  if (close_gain_pending_ && !home_closing_) { close_gain_pending_ = false; if (!seek_fade_.stage) set_switch_gain(1); }
   loaded_ = true;
   open_failures_ = 0;
   loaded_at_ = now();
@@ -4036,7 +4108,7 @@ void App::on_end_file(const mpv_event_end_file* e) {
     if (mode_ == Mode::Home) { home_.cancel_leave(now()); refresh_recents(); }
     if (e && e->reason == MPV_END_FILE_REASON_ERROR) {
       home_.show_notice(tr(str::notice_open_failed), now());
-      log("could not open: " + path_);
+      log(store_.show_recents ? "could not open: " + path_ : std::string("could not open a file"));  // (no names kept: "mostrar na tela inicial" off)
       ensure_anim();
     }
     return;
@@ -4142,6 +4214,8 @@ void App::close_news_line() {
 
 // ── opening ─────────────────────────────────────────────────────────
 void App::open(std::string path, std::vector<std::string> subs) {
+  // (a sound playing as this opens: it breathes out before the load cuts it, see load_soft)
+  const bool was_sounding = mpv_ok_ && mode_ == Mode::Play && loaded_ && !play_.in.paused && !eof_ && !home_closing_;
   // Own the argument before clearing next_ep_ (manual, phone and EOF callers
   // can all pass that member). Empty input must not tear down current playback.
   if (path.empty()) { log("ignored empty open request"); return; }
@@ -4208,7 +4282,7 @@ void App::open(std::string path, std::vector<std::string> subs) {
   end_dip();
   media_still_job_.reset(); media_still_due_ = -1; ++media_still_request_;
   seek_dispatch_.clear_pending();
-  cancel_seek_fade();  // a delayed seek belongs to the file that is leaving
+  cancel_seek_fade(false);  // a delayed seek belongs to the file that is leaving (load_soft takes the gain from where it is: 29/11, a jump's silence put back at full, a pop)
   loaded_ = false; pause_pending_=false; ++pause_request_;
   audio_only_ = waveform_active_ = waveform_fallback_ = cover_fallback_ = cover_scene_ = cover_art_ = false;
   cover_vid_ = 0;
@@ -4241,6 +4315,8 @@ void App::open(std::string path, std::vector<std::string> subs) {
   sync_decided_ = false; sync_sent_.clear(); smooth_on_ = false; clock_fixed_ = false;
   KillTimer(hwnd_,T_GEOM);
   path_ = path;
+  warm_drops0_ = -1;  // a file opening: the warm-up waits while it plays (app_warm.cpp)
+  warm_hold(true);
   open_started_ = now();
   open_timed_ = false;
   song_audio_seen_ = song_cover_seen_ = false;
@@ -4249,9 +4325,35 @@ void App::open(std::string path, std::vector<std::string> subs) {
   song_watch_until_ = play_.in.audio_only ? open_started_ + 6.0 : -1;
   song_slowest_ = 0;
   trace("open requested");
-  observed_path_.clear();
   pending_subs_ = std::move(subs);
+  const bool sounding = was_sounding;
   clear_audio_mix();
+  load_soft(path, sounding);
+}
+
+// A song's sound starts from silence and breathes in (30 ms, the jumps' own fade: SeekFade) once
+// it plays; one that was playing breathes out first (8 ms) instead of being cut by the load
+// (28/11, Biel: a pop as a song opened). The engine applies its gain as the sound leaves, so the
+// first samples come out at nothing. Films and a hidden window open as before.
+void App::load_soft(const std::string& path, bool sounding) {
+  if (!mpv_ok_ || !play_.in.audio_only || hidden_now() || reduce_motion() || audio_switch_.stage) {
+    if (switch_gain_ < 1) set_switch_gain(1);  // (a film, or no fade: as before)
+    mpv_.cmd({"loadfile", path, "replace"});
+    return;
+  }
+  cancel_seek_fade(false);
+  if (sounding) {
+    // from where the sound is (29/11: the card's turn had it silent already, and the fade began at
+    // full: the old song back for 8 ms, a pop at every turn). Silent: the load at once
+    seek_fade_.out_from(now(), switch_gain_);
+    seek_fade_.cmd = {"loadfile", path, "replace"};
+    step_seek_fade(now());
+    return;
+  }
+  set_switch_gain(0);
+  seek_fade_.stage = 2;  // (silent, waiting for it to play: PLAYBACK_RESTART breathes it in)
+  seek_fade_.t0 = now();
+  SetTimer(hwnd_, T_SEEK_FADE, seek_fade_.timer_ms(), nullptr);
   mpv_.cmd({"loadfile", path, "replace"});
 }
 
@@ -4394,9 +4496,11 @@ void App::close_to_home() {
   film_left();  // its picture, taken again where it was left once the home is on screen
   release_video_window();  // input stops here, and the engine's window is let go before it goes
   save_position();         // the place the person left, not 0.22 s later
-  cancel_seek_fade();  // leaving: a jump still on its way does not matter
-  close_gain_ = switch_gain_;
+  close_gain_ = switch_gain_;  // (from where the sound is: Esc in a jump's silence closes silent, 29/11)
+  cancel_seek_fade(false);  // leaving: a jump still on its way does not matter
   close_gain_pending_ = true;
+  close_t0_ = now();
+  SetTimer(hwnd_, T_CLOSE_GAIN, 4, nullptr);  // (the system's own floor, about 10 ms: a dozen small steps)
   close_hid_subs_ = !snap_.subs_hidden;
   snap_subtitles(true);
   end_card_flip(false);
@@ -4410,13 +4514,26 @@ void App::close_to_home() {
 bool App::step_close_to_home(double t) {
   if (!home_closing_ || close_stopped_) return false;
   if (!mpv_ok_ || !loaded_ || mode_ != Mode::Play) { stop_to_home(); return false; }
-  set_switch_gain(close_gain_ * play_.close_opacity(t));  // the sound follows the picture out (quieter sooner than the ellipse)
-  if (play_.iris_closed(t)) { stop_to_home(); return false; }
+  // the sound breathes out on its own timer (step_close_gain); the engine stops once the picture
+  // is closed and the sound has been silent for a moment, never on a wave still sounding
+  if (play_.iris_closed(t) && close_t0_ >= 0 && t - close_t0_ >= kCloseSound + 0.02) { stop_to_home(); return false; }
   return true;
+}
+
+// The close's fade of the sound. The engine applies its gain as the sound leaves, at once: stepped
+// at the picture's frames it fell a fifth of the way at a time (more when a frame came late, as
+// the overlays went), and each step was a small pop. Now about every 10 ms, eased at both ends
+// (the largest step under 8% of the level, as the volume's own glide)
+void App::step_close_gain() {
+  if (!home_closing_ || close_stopped_ || !mpv_ok_ || close_t0_ < 0) { KillTimer(hwnd_, T_CLOSE_GAIN); return; }
+  const double k = std::clamp((now() - close_t0_) / kCloseSound, 0.0, 1.0);
+  set_switch_gain(close_gain_ * (1 - k * k * (3 - 2 * k)));
+  if (k >= 1) KillTimer(hwnd_, T_CLOSE_GAIN);
 }
 
 void App::stop_to_home() {
   trace("stop to home");
+  KillTimer(hwnd_, T_CLOSE_GAIN);
   if (home_closing_) {
     close_stopped_ = true;
     set_switch_gain(0);  // silent through the stop (its own gain comes back at the home)
@@ -4431,6 +4548,7 @@ void App::stop_to_home() {
 void App::cancel_close_to_home() {
   if (!home_closing_) return;
   home_closing_ = close_stopped_ = false;
+  KillTimer(hwnd_, T_CLOSE_GAIN);
   play_.cancel_close();
   if (close_hid_subs_) { close_hid_subs_ = false; snap_.subs_hidden = false; }  // the next file sets its own visibility as it loads (on_load hook)
 }
@@ -4535,7 +4653,69 @@ void App::set_home_covers(bool on) {
   ensure_anim();
 }
 
+// The ··· menu's "mostrar na tela inicial" (1.4.2): only whether the home shows the list. Cue keeps
+// everything in any case (Biel, 25/11). Off, a folder chosen takes the column by itself (✓ on it);
+// on again, the column shows what it showed before. The menu stays open, so it can be turned back
+void App::set_show_recents(bool on) {
+  if (store_.show_recents == on) return;
+  home_.swap_animated(now(), &home_back_, true);  // (the menu stays open: it can be turned back on there)
+  const bool folder_was = home_folder_shown();
+  store_.show_recents = on;
+  dialogs_add_to_recent(on);
+  save_state();
+  home_.show_recents = on;
+  home_.set_size(cw_, ch_, s_);
+  if (home_folder_shown() && !folder_was) read_home_folder(true);
+  refresh_recents(false);
+  ensure_anim();
+}
+
+// "apagar histórico" (1.4.2): every file forgotten at once, with no box asking first. The menu
+// stays open and its line offers "desfazer" until the menu closes; only then do the pictures go
+// (erase_commit). Each subtitle's timing stays, without any file's name (syncs_kept)
+void App::erase_history() {
+  if (store_.recents.empty()) return;
+  // (a folder shown: its entries stay; only "continuar" goes, with the list changing look)
+  if (home_folder_shown()) home_.swap_animated(now(), &home_back_, true); else home_.clear_animated(now(), &home_back_, true);
+  if (!erase_pending_) { erase_before_ = store_.recents; erase_syncs_before_ = store_.syncs_kept; }
+  erase_pending_ = true;
+  store_.clear_recents((int64_t)std::time(nullptr));
+  save_state();
+  refresh_recents(false);  // (no picture deleted yet: "desfazer" brings them back as they were)
+  remote_progress();
+  ensure_anim();
+}
+
+void App::undo_erase() {
+  if (!erase_pending_) return;
+  home_.swap_animated(now(), &home_back_, true);
+  store_.recents = std::move(erase_before_);
+  store_.syncs_kept = std::move(erase_syncs_before_);
+  erase_before_.clear(); erase_syncs_before_.clear();
+  erase_pending_ = false;
+  save_state();
+  refresh_recents(false);
+  remote_progress();
+  ensure_anim();
+}
+
+// the menu closed after "apagar histórico": for good now (the pictures of the files forgotten go)
+// (closing: Cue closed, or Windows ending, with "desfazer" still offered: now, on this thread; the
+// worker is let go without finishing what it was asked, and the pictures of the files forgotten
+// stayed in Cue's folder until the home was next shown)
+void App::erase_commit(bool closing) {
+  if (!erase_pending_) return;
+  erase_pending_ = false;
+  erase_before_.clear(); erase_syncs_before_.clear();
+  std::vector<std::string> keep;
+  if (home_folder_shown()) for (auto& p : shown_paths_) keep.push_back(p);
+  for (auto& r : store_.recents) keep.push_back(r.path);  // (a file opened since: its picture stays)
+  if (closing) recent_thumbs_.keep_only_now(keep); else recent_thumbs_.keep_only(keep);
+}
+
 void App::refresh_recents(bool check) {
+  // (1.4.2) "mostrar na tela inicial" off: the files are still checked and their pictures kept;
+  // only the list is not shown
   if (check && !store_.recents.empty()) {
     auto* job = new RecentsCheck{hwnd_, WM_APP_RECENTS, ++recents_gen_, {}};
     for (auto& r : store_.recents) job->paths.push_back(widen(r.path));
@@ -4546,6 +4726,7 @@ void App::refresh_recents(bool check) {
   // that it was watched); each with its picture (the frame where it was left, its cover)
   std::vector<RecentFile> files;
   for (auto& r : store_.recents) {
+    if (!store_.show_recents) break;
     if (missing_.count(widen(r.path))) continue;  // gone: not shown, not deleted
     const double rp = store_.resume_point(r.path);
     files.push_back({r.path, rp, r.dur, r.last, r.artist, r.chapters, r.chapter, recent_seen(rp, r.pos, r.dur),
@@ -4561,13 +4742,57 @@ void App::refresh_recents(bool check) {
   std::vector<HomeRow> rows;
   std::vector<RecentThumbs::Want> pictures;
   shown_paths_.clear();
+  home_folder_fresh_.clear();
   // (a few more than shown, so a film to go back to that a run of songs pushed down still leads)
   // with pictures: the one to continue first and three recent; a list of words: the six newest,
   // in the order they were opened
   const bool covers = store_.home_covers;
-  std::vector<LiveRecent> live = live_recents(files, covers ? 24 : 6);
-  if (covers) home_order(live, 4);  // (the one to continue and three recent)
-  for (auto& e : live) {
+  // (1.4.2) a folder shown: the recents' entry to continue first (the pictures on and the recents
+  // kept), then the folder's newest; what the recents know of each, only with them kept
+  const bool folder = home_folder_shown();
+  std::vector<LiveRecent> live;
+  std::vector<home_folder::Shown> from_folder;
+  bool folder_cont = false;
+  if (folder) {
+    std::map<std::string, const RecentItem*> known;
+    for (auto& r : store_.recents) known.emplace(normalize_path(r.path), &r);
+    auto recall = [&](const std::string& path) {
+      home_folder::Recall rc;
+      auto it = known.find(normalize_path(path));
+      if (it == known.end() || missing_.count(widen(it->second->path))) return rc;
+      const RecentItem& r = *it->second;
+      rc.known = true;
+      rc.pos = store_.resume_point(r.path);
+      rc.dur = r.dur;
+      rc.seen = recent_seen(rc.pos, r.pos, r.dur);
+      rc.last = r.last;
+      rc.artist = r.artist; rc.chapters = r.chapters; rc.chapter = r.chapter;
+      return rc;
+    };
+    from_folder = home_folder::home_list(files, covers, home_dir_scan_, recall, folder_cont);
+    for (auto& f : from_folder) live.push_back(f.e);
+  } else {
+    live = live_recents(files, covers ? 24 : 6);
+    if (covers) home_order(live, 4);  // (the one to continue and three recent)
+  }
+  // when a folder's file came: "chegou hoje", "chegou ontem", "há 3 dias"
+  auto arrived = [](int64_t t) -> std::string {
+    const AgoText a = ago(t, (int64_t)std::time(nullptr));
+    switch (a.unit) {
+      case Ago::Today: return tr(str::home_arrived_today);
+      case Ago::Yesterday: return tr(str::home_arrived_yesterday);
+      case Ago::Days: return i18n::plural(str::home_days_ago, a.n);
+      case Ago::Weeks: return i18n::plural(str::home_weeks_ago, a.n);
+      case Ago::Months: return i18n::plural(str::home_months_ago, a.n);
+      case Ago::Years: return i18n::plural(str::home_years_ago, a.n);
+      default: return {};
+    }
+  };
+  for (size_t li = 0; li < live.size(); ++li) {
+    auto& e = live[li];
+    // (a folder's entry: the recents know it or not; its quiet line says when it came)
+    const bool of_folder = folder && !(folder_cont && li == 0);
+    const bool recalled = !folder || from_folder[li].recalled;
     shown_paths_.push_back(e.path);
     HomeRow hr;
     // the title without technical brackets and, for a song, without its artist in front (it is on
@@ -4600,25 +4825,42 @@ void App::refresh_recents(bool check) {
     }
     // "S01E04 · faltam 12 min", "faltam 1h 02", the artist, "visto": what it is and how far,
     // never when (the list's order already says that)
+    // (a folder's entry: when it came instead of what is left, as the preview Biel approved; its
+    // rule still shows how far it went, and "visto" stays)
+    if (of_folder && !(!e.audio && e.seen)) left = arrived(from_folder[li].arrived);
     hr.sub = join(lead, left);
     bool known = false;
+    // (1.4.2, Biel 25/11) a folder's file never opened: the thumbnail Windows already keeps, else a
+    // frame Cue's helper takes (this PC's own disks only); with "mostrar na tela inicial" off, neither is
+    // written anywhere. One opened: its frame where it was left, as the recents'
+    if (!recalled) home_folder_fresh_.insert(normalize_path(e.path));
     hr.thumb = covers ? recent_thumbs_.cached(e.path, known) : nullptr;
     if (!covers) {}  // (no pictures asked for or made: the list is words)
     else if (!known) {
-      pictures.push_back({e.path, e.audio, e.last});
+      pictures.push_back({e.path, e.audio, e.last, !recalled, true});
       if (home_.list_held(now())) list_waits_for_.insert(normalize_path(e.path));
     }
     else if (!hr.thumb) want_home_shot(e.path, e.audio);
     rows.push_back(hr);
   }
   home_.eggs_seen = store_.eggs_seen;
+  home_.folder_name = store_.home_folder.empty() ? std::string() : home_folder::display_name(store_.home_folder);
+  home_.folder_on = folder;
+  home_.folder_cont = folder_cont;
+  home_.has_recents = !store_.recents.empty();  // ("apagar histórico" with the list hidden too)
+  home_.folder_state = !home_dir_read_ ? (home_dir_slow_ ? HomeView::Folder::Reading : HomeView::Folder::List)
+                       : !home_dir_scan_.found ? HomeView::Folder::Missing
+                       : rows.size() == (folder_cont ? 1u : 0u) ? HomeView::Folder::Empty : HomeView::Folder::List;
   home_.set_rows(rows);
+  if (folder && check && !(home_dir_busy_ && now() - home_dir_asked_ < 1.0)) read_home_folder(true);  // (the home back: the folder read again, at most every visit)
   home_pictures_ = std::move(pictures);
   want_home_pictures();
   if (check) {
     // the frames of entries that left the list (all of them, after "clear recents") are deleted
     std::vector<std::string> keep;
     for (auto& r : store_.recents) keep.push_back(r.path);
+    // (1.4.2) and the folder's files shown now (a picture kept for one that left the home goes)
+    if (folder) for (auto& p : shown_paths_) keep.push_back(p);
     recent_thumbs_.keep_only(keep);
   }
 }
@@ -4638,7 +4880,9 @@ void App::on_home_thumb(RecentThumbResult* r) {
     if (mode_ == Mode::Home) { InvalidateRect(hwnd_, nullptr, FALSE); ensure_anim(); }
   }
   if (r->frame && !r->thumb) return;
-  if (!r->frame && (!r->thumb || r->stale)) want_home_shot(r->path, audio_path(r->path));
+  // (a folder's file never opened: its kind from its name only; an .ogg is not read to tell)
+  if (!r->frame && (!r->thumb || r->stale))
+    want_home_shot(r->path, home_folder_fresh_.count(normalize_path(r->path)) ? remote::is_audio_name(r->path) : audio_path(r->path));
   const std::string n = normalize_path(r->path);
   for (int i = 0; i < (int)shown_paths_.size(); ++i)
     if (normalize_path(shown_paths_[i]) == n) {
@@ -4784,9 +5028,16 @@ void App::on_home_shot(ThumbMsg* m) {
     double t = 0;
     if (!home_shot_now_.audio) {
       const RecentItem* r = store_.find(home_shot_now_.path);
-      t = home_shot_time(store_.resume_point(home_shot_now_.path), r ? r->dur : 0);
+      // (a file never opened, of the folder on the home: its length as the helper read it)
+      t = home_shot_time(store_.resume_point(home_shot_now_.path), r && r->dur > 0 ? r->dur : m->t);
     }
     home_shot_retried_ = t <= 0;
+    home_shot_dark_tries_ = 0;
+    home_shot_first_ = t;
+    {
+      const RecentItem* r = home_shot_now_.audio ? nullptr : store_.find(home_shot_now_.path);
+      home_shot_dur_ = r && r->dur > 0 ? r->dur : m->t;
+    }
     thumbs_.shot_background(++home_shot_id_, t, 0);
     return;
   }
@@ -4796,12 +5047,25 @@ void App::on_home_shot(ThumbMsg* m) {
     thumbs_.shot_background(++home_shot_id_, 0, 0);
     return;
   }
+  // (1.4.2, Biel 26/11) a film's picture that shows nothing (black: its first frame, a fade) is
+  // never kept; a few other places further in are tried before giving up (the 1125 clips, whose
+  // keyframes fall every 5 s, gave their black first frame for the place 5 s in, every time)
+  if (m->type == ThumbMsg::Frame && !home_shot_now_.audio && m->px.size() == (size_t)m->w * m->h &&
+      picture_shows_nothing(m->px)) {
+    const double next = home_shot_retry_time(++home_shot_dark_tries_, home_shot_first_, home_shot_dur_);
+    trace("home picture dark at " + std::to_string((int)m->t) + "s" +
+          (next >= 0 ? ", trying " + std::to_string((int)next) + "s" : ", none left"));
+    if (next >= 0) {
+      thumbs_.shot_background(++home_shot_id_, next, 0);
+      return;
+    }
+  }
   // a picture, or none: either way this file is not asked again this session
   home_shot_tried_.insert(normalize_path(home_shot_now_.path));
   trace("home picture " + std::string(m->type == ThumbMsg::Frame ? "ready" : "none") + " in " +
         std::to_string((int)((now() - home_shot_asked_at_) * 1000)) + "ms (decode " + std::to_string((int)m->decode_ms) + "ms)");
   if (m->type == ThumbMsg::Frame && !m->px.empty() && m->px.size() == (size_t)m->w * m->h)
-    recent_thumbs_.save_frame(home_shot_now_.path, std::move(m->px), m->w, m->h, home_shot_now_.audio);
+    recent_thumbs_.save_frame(home_shot_now_.path, std::move(m->px), m->w, m->h, home_shot_now_.audio, true);
   home_shot_busy_ = false;
   next_home_shot();
 }
@@ -5018,6 +5282,13 @@ void App::run_actions() {
         play_.toast(i18n::format(str::toast_sub_delay, {{"delay", fmt_delay(v)}}), nullptr, t);
         break;
       }
+      case PA::SubSyncMode: sync_mode(a.v > 0.5); break;
+      case PA::SubSyncNow:
+        if (play_.in.sid > 0) sync_start(true, false, true);
+        break;
+      case PA::SubSyncUndo: sync_undo(); break;
+      case PA::SubSyncCancel: sync_cancel(); break;
+      case PA::SubSyncLook: sync_look(); break;
       case PA::SubVisible:
         if (a.v > 0 && play_.in.sub_selection.shown(play_.in.sid) == 0 && !play_.in.subs.empty()) select_subtitle(play_.in.subs[0].id);
         set_subtitle_visibility(a.v > 0);
@@ -5031,7 +5302,6 @@ void App::run_actions() {
       case PA::WinMax: toggle_maximize(); break;
       case PA::WinClose: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
       case PA::WinDragBegin: begin_window_drag(); break;
-      case PA::WinDragEnd: break;
       case PA::Preview: if (!preview_.failed) thumb_request(a.v); break;
       case PA::Speed:
         mpv_.set_double_async("speed", a.v);  // pitch stays natural (audio-pitch-correction)
@@ -5165,6 +5435,14 @@ void App::run_actions() {
 }
 
 // ── overlays: the playback UI is composited by mpv itself ──────────
+// A song's opening, as music's composition comes in from black (update_blur_cloud): the iris'
+// eased opening (0..1) as how much of it shows, a touch slower at the start so the first frames
+// are not a flash
+static double music_open_k(double iris) {
+  const double k = std::clamp(iris, 0.0, 1.0);
+  return k * k * (3 - 2 * k);
+}
+
 void App::update_blur_cloud() {
   if (!mpv_ok_) return;
   auto cloud = play_.blur_cloud();
@@ -5196,6 +5474,13 @@ void App::update_blur_cloud() {
     // complete composition instead; the same gain curve also fades the window's backdrop.
     char f[200];
     std::snprintf(f, sizeof f, ",cue_on=1,cue_dark=%.4f,cue_px=1,cue_gray=0,cue_ar=10,cue_br=0,cue_ir=-1", 1 - play_.close_opacity(tn));
+    options += f;
+  } else if (iris >= 0 && audio_only_ && !subfx_.on) {
+    // (28/11) the same for a song opening: the ellipse on music's padded room cut the cover's top
+    // in steps, drew a dark oval with a hard edge and left the window's corners black until its
+    // last frames. The whole composition comes in from black instead, the backdrop with it
+    char f[200];
+    std::snprintf(f, sizeof f, ",cue_on=1,cue_dark=%.4f,cue_px=1,cue_gray=0,cue_ar=10,cue_br=0,cue_ir=-1", 1 - music_open_k(iris));
     options += f;
   } else if (iris >= 0 && !subfx_.on) {
     char f[200];
@@ -5368,6 +5653,11 @@ void App::update_blur_cloud() {
     const double opacity = play_.close_opacity(tn);
     backdrop = {(uint8_t)std::lround(backdrop.r * opacity), (uint8_t)std::lround(backdrop.g * opacity),
                 (uint8_t)std::lround(backdrop.b * opacity)};
+  } else if (audio_only_ && iris >= 0 && !snap_.on && !subfx_.on) {
+    // (a song opening: the window around the picture comes in with it, as it leaves on the close)
+    const double opacity = music_open_k(iris);
+    backdrop = {(uint8_t)std::lround(backdrop.r * opacity), (uint8_t)std::lround(backdrop.g * opacity),
+                (uint8_t)std::lround(backdrop.b * opacity)};
   }
   if (backdrop.r != backdrop_sent_.r || backdrop.g != backdrop_sent_.g || backdrop.b != backdrop_sent_.b || !backdrop_known_) {
     backdrop_sent_ = backdrop;
@@ -5383,17 +5673,10 @@ void App::update_blur_cloud() {
     const MusicScene& S = music_scene_;
     MusicView v = play_.in.music_view.f > 0 ? play_.in.music_view : music_view(S, MusicFrame::Scene, cw_, ch_, ch_);
     MusicVisible vis = music_visible(S, v, cw_, ch_);
-    double e[4] = {0, 0, 0, 0};
-    if (vis.w >= 1 && vis.h >= 1) {
-      const double x0 = v.ox + S.left_x() * v.f, x1 = v.ox + (S.right_x() + S.wing_w) * v.f;
-      const double y0 = v.oy + std::min(S.y, S.wing_y()) * v.f, y1 = v.oy + std::max(S.y + S.side, S.wing_y() + S.wing_h) * v.f;
-      const double base = 0.24 * std::min(vis.w, vis.h);
-      auto width = [&](bool bar, double gap, double size) { return bar ? std::clamp(std::min(base, gap * 0.85), 0.0, size) / size : 0.0; };
-      e[0] = width(vis.x > 0.5, x0 - vis.x, vis.w);
-      e[1] = width(vis.x + vis.w < cw_ - 0.5, vis.x + vis.w - x1, vis.w);
-      e[2] = width(vis.y > 0.5, y0 - vis.y, vis.h);
-      e[3] = width(vis.y + vis.h < ch_ - 0.5, vis.y + vis.h - y1, vis.h);
-    }
+    double e[4];
+    // (the strip: its light eases out over all the room right of the cover, or of the spectrum
+    // standing in the cover's place in the spectrum-alone look; 28/11)
+    music_edge_fade(S, v, vis, cw_, ch_, play_.music_card_mode() == 3, music_look_on_ == 1 && !drawn, e);
     edge = e[0] > 0.001 || e[1] > 0.001 || e[2] > 0.001 || e[3] > 0.001;
     if (edge) {
       char f3[200];
@@ -5678,6 +5961,14 @@ void App::frame() {
     }
   }
   if (mode_ == Mode::Home && (onboarding_ || welcome_lit_)) moving |= step_welcome_light(dt);
+  // (27/11) the room's light coming in or going out runs on these frames, up to 60 a second: on the
+  // poll's 30 a second (late while a film opens, its queue full) it looked low-fps. Otherwise the poll
+  // steps it, as before (see T_POLL)
+  else if (ambient_.revealing() && t - atmo_t_ >= 1 / 60.0 - 0.002) {
+    const double adt = std::clamp(t - atmo_t_, 0.0, 0.1);
+    atmo_t_ = t;
+    moving |= step_atmosphere(adt);
+  }
   if (mode_ == Mode::Home && home_enter_pending_) {
     moving = true;
   } else if (mode_ == Mode::Home && onboarding_) {
@@ -5703,11 +5994,16 @@ void App::frame() {
       } else moving = true;
     }
     // (1.4.1) the list steps out while the panel stands over any of it (see HomeView::cover_list)
+    // (1.4.2, Biel 26/11) and now while Settings is open over it at all, dimmed, not gone: Settings
+    // opens beside the column, over the list, and the list stays in its place under it, faint. It
+    // dims once when Settings opens and comes back when it closes (as the window is sized it never
+    // comes and goes)
     {
       const Rect pr = home_settings_ ? play_.over_home_rect() : Rect{}, lr = home_.list_area();
-      home_.cover_list(pr.w > 0 && lr.w > 0 && pr.x < lr.r() && lr.x < pr.r() && pr.y < lr.b() && lr.y < pr.b());
+      home_.cover_list(pr.w > 0 && lr.w > 0 && !home_.settings_beside());
     }
     moving |= home_.tick(t, dt);
+    if (erase_pending_ && !home_.menu_open()) erase_commit();  // ("desfazer" lasts as long as the menu)
     // Rasterize once per display frame; very large canvases (4K and up) stay at 60 Hz,
     // where a full software frame plus its copy to the screen would cost more than it shows.
     double raster = pacer_.ok() ? pacer_.interval() : 1.0 / 60;
@@ -5755,7 +6051,8 @@ void App::frame() {
 void App::open_home_settings() {
   const double t = now();
   play_.in.home_covers = store_.home_covers;
-  play_.open_settings_over_home(home_.settings_anchor(), t);
+  play_.in.home_floor_s = ui_base_scale(dpi_, -1);
+  play_.open_settings_over_home(home_.settings_anchor(), t, home_.settings_beside(), home_.settings_column());
   home_settings_ = true;
   home_.settings_lit = true;
   ensure_anim();
@@ -5923,16 +6220,18 @@ void App::key(const std::string& k, bool shift, bool ctrl) {
   if (mode_ == Mode::Home) {
     HomeAction a = home_.key(k, shift, t);
     if (a.a == HomeAct::Settings) open_home_settings();
-    if(a.a==HomeAct::OpenFolder) {auto p=pick_folder_dialog(hwnd_);if(!p.empty())queue_folder(p,true);}
+    if (a.a == HomeAct::ShowFolder) { if (a.index < 0) choose_home_folder(); else set_home_folder_on(a.index == 1); }
+    if (a.a == HomeAct::ForgetFolder) forget_home_folder();
     if (a.a == HomeAct::OpenDialog) { auto f = open_file_dialog(hwnd_, DialogKind::Video); if (!f.empty()) handle_files(f); }
     if (a.a == HomeAct::OpenRecent) {
       if (a.index >= 0 && a.index < (int)shown_paths_.size()) { ++open_choice_; open(shown_paths_[a.index]); }
     }
-    if (a.a == HomeAct::ClearRecents) { home_.clear_animated(now(), &home_back_); store_.clear_recents(); save_state(); refresh_recents(); ensure_anim(); }
+    if (a.a == HomeAct::ClearRecents) erase_history();
+    if (a.a == HomeAct::UndoErase) undo_erase();
     if (a.a == HomeAct::Update) start_update();
     if (a.a == HomeAct::Language) set_language_pref(a.index);
     if (a.a == HomeAct::Remote) open_remote_scene();
-    if (a.a == HomeAct::Covers) set_home_covers(a.index == 1);
+    if (a.a == HomeAct::ShowRecents) set_show_recents(a.index == 1);
     if (a.a == HomeAct::News) show_news(true);
     if (a.a == HomeAct::NewsClose) close_news_line();
     if (a.a == HomeAct::Survey || a.a == HomeAct::SurveyClose) answer_survey(a.a == HomeAct::Survey);
@@ -6493,13 +6792,15 @@ double App::scale_for(int cw, int ch, int choice) const {
 
 // The player's own scale: portrait windows raise it (a compact dock), and so does music framed
 // close (Cover or Tall: the compact music bar), so its few controls are not lost in the window.
-double App::play_scale(int choice) const {
-  if (mini_player_) return s_;  // (one scale for the whole mini player: its bar and its menus; see mini_scale)
+double App::play_scale(int choice) const { return play_scale_from(s_, choice); }
+// (1.4.2) the same rule from a given interface scale (the one the window will have mid-drag)
+double App::play_scale_from(double base, int choice) const {
+  if (mini_player_) return base;  // (one scale for the whole mini player: its bar and its menus; see mini_scale)
   // (music keeps the screen's own size in a tall window: the film's portrait bar is raised to fill
   // the width, but music's bar is short and its words grew with it, far too big)
-  double ps = audio_only_ ? s_ : portrait_scale(s_, cw_, ch_, choice);
+  double ps = audio_only_ ? base : portrait_scale(base, cw_, ch_, choice);
   if (audio_only_ && music_frame_stacked(music_frame_for(cw_, ch_, music_frame_scale(dpi_, cw_, ch_, choice))))
-    ps = std::max(ps, music_compact_scale(s_, cw_, ch_, choice, ui_base_scale(dpi_, choice)));
+    ps = std::max(ps, music_compact_scale(base, cw_, ch_, choice, ui_base_scale(dpi_, choice)));
   // (Micro and the strip: the screen's standard size, see music_small_scale)
   if (audio_only_ && cover_scene_) {
     const MusicFrame f = music_frame_for(cw_, ch_, music_frame_scale(dpi_, cw_, ch_, choice), music_frame_, dpi_ / 96.0);
@@ -6543,10 +6844,14 @@ void App::rescale() {
 // stale interface)
 void App::relayout() {
   if (home_enter_pending_) { ensure_anim(); return; }
-  home_.set_size(cw_, ch_, s_);
+  // (1.4.2, Biel 26/11) mid-drag, the home is laid out in the scale it will have when the edge is
+  // let go, as its Settings panel is (see WM_SIZE): the two agree at every step, the panel beside
+  // or above the right line, and nothing changes again on release
+  home_.set_size(cw_, ch_, play_.in.sizing_base > 0 ? play_.in.sizing_base : s_);
+  play_.in.home_floor_s = ui_base_scale(dpi_, -1);  // (the home's Settings: see PlayInput::home_floor_s)
   welcome_size();
   play_.set_base_scale(s_); play_.resize(cw_, ch_, play_scale(store_.ui_scale));
-  if (mode_ == Mode::Home && home_settings_) play_.move_over_home(home_.settings_anchor());  // (15/11: it stayed where the old size had it)
+  if (mode_ == Mode::Home && home_settings_) play_.move_over_home(home_.settings_anchor(), home_.settings_beside(), home_.settings_column());  // (15/11: it stayed where the old size had it)
   if (mode_ == Mode::Play) {
     music_fit_window();  // the cover follows the window, also mid-drag
     play_.changed(now());
@@ -6561,8 +6866,16 @@ void App::relayout() {
 // Everything Cue draws is measured from the words at layout time, so a new language is applied
 // on the spot: no restart. Windows' own surfaces (title bar menu, file dialog buttons, message
 // box buttons) stay in Windows' language.
+// The subtitle languages to look for first (mpv's "slang"), in the person's order
+std::string App::sub_languages() const {
+  wchar_t loc[LOCALE_NAME_MAX_LENGTH] = {};
+  GetUserDefaultLocaleName(loc, LOCALE_NAME_MAX_LENGTH);
+  return track_lang::order(engine_cfg_.slang, i18n::tag(i18n::language()), narrow(loc));
+}
+
 void App::apply_language(bool relayout) {
   i18n::Lang l = apply_ui_language(store_.language, windows_ui_languages());
+  if (mpv_ok_) mpv_.set_async("slang", sub_languages());  // (another language for Cue: the next films' subtitles follow it)
   int pref = -1;
   i18n::Lang chosen;
   if (i18n::parse_tag(store_.language, chosen)) pref = (int)chosen;
@@ -6576,7 +6889,7 @@ void App::apply_language(bool relayout) {
     home_.relayout();
     welcome_size();
     play_.set_base_scale(s_); play_.resize(cw_, ch_, play_scale(store_.ui_scale));
-    if (mode_ == Mode::Home && home_settings_) play_.move_over_home(home_.settings_anchor());
+    if (mode_ == Mode::Home && home_settings_) play_.move_over_home(home_.settings_anchor(), home_.settings_beside(), home_.settings_column());
     if (mode_ == Mode::Play) music_fit_window();  // (the words' new width: the composition follows)
   }
   play_.changed(now());
@@ -7145,23 +7458,16 @@ void App::reset_atmosphere(bool keep_music_light) {
   accent_media_t_ = -1;
   light_pending_on_ = false;  // (the next file's colours: none of this one's waiting)
   light_flow_.reset();
-  zone_tau_ = LightTiming::kTauGradual;
   atmo_t_ = now();
-  for (int k = 0; k < FrameColors::kZones; ++k) {
-    zone_sm_[k] = LightBreath{};
-    zone_target_[k] = {};
-    zone_light_target_[k] = 0;
-  }
 }
 
 void App::sample_atmosphere(const std::vector<uint32_t>& px, int w, int h, double sample_t) {
   if (!atmosphere_ready()) return;
   FrameColors fc = analyze_frame(px.data(), w, h);
   if (!fc.valid) return;
-  // (17/11) the halo flows toward these colours from their frame on, over the wait until the next sample
-  // (LightFlow); the accent waits for the film to get to their frame
+  // (27/11) the halo follows these colours from their frame on (LightFlow: a moving shot is tracked at its
+  // pace, a new shot comes in on a spring); the accent waits for the film to get to their frame
   light_flow_.add(fc.zone, fc.zone_light, sample_t >= 0 ? sample_t : play_.in.time, play_.in.time, play_.in.paused, light_every_);
-  zone_tau_ = light_flow_.jumped() ? LightFlow::kTauJump : LightFlow::kTau;
   // (one still waiting is due by now, give or take what a sample costs: it goes first)
   if (light_pending_on_) { light_pending_on_ = false; apply_frame_colours(light_pending_); }
   light_pending_ = fc; light_pending_t_ = sample_t; light_pending_on_ = true;
@@ -7236,14 +7542,10 @@ bool App::step_atmosphere(double dt) {
   Rgb e[FrameColors::kZones];
   double li[FrameColors::kZones];
   if (store_.ambient || ambient_.active()) {
-    if (light_flow_.ready()) light_flow_.target(play_.in.time, zone_target_, zone_light_target_);
-    for (int k = 0; k < FrameColors::kZones; ++k) {
-      // (17/11) nothing is breathed in before a file's first colours: they start as they are, and the
-      // light's own entrance shows them (it used to breathe in from black as well, 1.2 s, over the entrance)
-      if (light_flow_.ready()) gliding |= zone_sm_[k].step(zone_target_[k], zone_light_target_[k], dt, zone_tau_);  // a breath, never a flash (LightBreath)
-      e[k] = zone_sm_[k].rgb();
-      li[k] = zone_sm_[k].k;
-    }
+    // (nothing comes in before a file's first colours: they start as they are, and the light's own entrance
+    // shows them.) With reduced motion a new shot changes the whole halo at once (no bloom).
+    light_flow_.set_motion(!reduce_motion());
+    gliding |= light_flow_.step(play_.in.time, dt, e, li);
   }
   bool redraw = false;
   if (moving && mode_ == Mode::Play) {
@@ -7599,23 +7901,53 @@ void App::quit_now() {
   folder_scan_.reset();
   folder_reader_.reset(); folder_list_.reset();
   remote_path_worker_.reset(); remote_path_jobs_.clear(); ++remote_path_epoch_;
-  for (UINT_PTR t : {T_ANIM, T_POLL, T_WAKE, T_SAVE, T_THUMB, T_PERSIST, T_GEOM, T_PREVIEW, T_FINE, T_MAINTENANCE, T_REMOTE, T_REMOTE_START, T_NEXT, T_NEWS, T_FOLDER, T_QUEUE, T_VOLUME, T_REMOTE_PATH, T_SEEK_FADE, T_HOME_SHOT, T_HELPER_REST, T_SKIP_DIP, T_AUDIO_DEVICE, T_MEMORY_BACK}) KillTimer(hwnd_, t);
+  for (UINT_PTR t : {T_ANIM, T_POLL, T_WAKE, T_SAVE, T_THUMB, T_PERSIST, T_GEOM, T_PREVIEW, T_FINE, T_MAINTENANCE, T_REMOTE, T_REMOTE_START, T_NEXT, T_NEWS, T_FOLDER, T_QUEUE, T_VOLUME, T_REMOTE_PATH, T_SEEK_FADE, T_HOME_SHOT, T_HELPER_REST, T_SKIP_DIP, T_AUDIO_DEVICE, T_MEMORY_BACK, T_SUB_SYNC, T_CLOSE_GAIN}) KillTimer(hwnd_, t);
+  // (17/11) the light goes out with the window, in the time of Windows' closing animation (0.15 s:
+  // longer, the light outlived the window). (28/11) The whole light, by its opacity alone, from the first
+  // frame, and on a thread of its own that starts before anything else here: the focus leaving the
+  // engine's window and the window hiding (activation passing to another app) can hold this thread a
+  // while, and the light stood lit ~0.1 s while the window faded (the author's video of 28/11). This
+  // thread does not touch the light again until it has joined.
+  const double close_t0 = now();
+  std::atomic<double> light_first{-1};
+  std::thread light_out;
+  if (ambient_.active()) {
+    ambient_.exit_with_window(system_window_animation() ? 0.15 : 0.1);
+    light_out = std::thread([this, &light_first] {
+      double last = now();
+      ambient_.fade(hwnd_, 0);  // (the way out begins here: until then it is lit, with nothing left to go)
+      // (it stops a hair short of the end, the light already at zero: the end hides the light's
+      // windows, which sends to this window's thread, and that thread is waiting for this one)
+      for (int i = 0; i < 80 && ambient_.out_left() > 0.002; ++i) {  // (0.4 s at most)
+        Sleep(4);
+        const double t = now();
+        ambient_.fade(hwnd_, std::min(t - last, ambient_.out_left() - 0.001));
+        last = t;
+        if (light_first.load() < 0) light_first = t;
+      }
+    });
+  }
   if (mpv_ok_) release_video_window();  // focus and mouse leave the engine's window first, as before
   // gone from the screen and the taskbar now, with Windows' own closing animation; the work
   // below happens behind it
   ShowWindow(hwnd_, SW_HIDE);
-  // (17/11) the light goes out with the window, in the time of Windows' closing animation, gathering
-  // back into it; it used to vanish on the first frame, before the window had begun to go. It is
-  // stepped while the work below happens, and finished (if the engine ends sooner) just before leaving
-  // (0.15 s: Windows' closing animation is short; longer, the light outlived the window)
-  if (ambient_.active()) ambient_.exit_in(system_window_animation() ? 0.15 : 0.1);
-  light_out_t_ = now();
-  step_light_out();
+  const double hidden_t = now();
+  // (1.4.2) the sound is silenced first (the engine may take a moment to end); the rest waits for the
+  // light (0.15 s, which nobody sees): the work below (saving, the phone, the engine ending, up to a
+  // second) used to hold it still on the desktop after the window had gone (Biel, 23/11). Dark, its
+  // windows go at once.
+  if (mpv_ok_) mpv_.set_flag_async("pause", true);
+  if (light_out.joinable()) light_out.join();
+  light_out_t_ = now() - 0.01;
+  step_light_out();  // (the last hair, here: its windows hidden on their own thread)
+  log("close: light fading +" + std::to_string((int)std::lround(((light_first.load() < 0 ? now() : light_first.load()) - close_t0) * 1000)) +
+      "ms, window hidden +" + std::to_string((int)std::lround((hidden_t - close_t0) * 1000)) + "ms, light out +" +
+      std::to_string((int)std::lround((now() - close_t0) * 1000)) + "ms");
+  if (ambient_.leaving() && ambient_.out_left() <= 0.02) ambient_.destroy();  // (dark: its windows go with it)
   scene_.destroy();
   news_host_.destroy();
   pacer_.stop();
   remote_.stop(false);
-  if (mpv_ok_) mpv_.set_flag_async("pause", true);  // silence at once (the engine may take a moment to end)
   save_position();
   save_now(true);
   // everything is on disk: a Cue opened from now on starts at once, as the first one, instead of
@@ -7625,6 +7957,7 @@ void App::quit_now() {
   if (drop_) { RevokeDragDrop(hwnd_); drop_->Release(); drop_ = nullptr; }
   thumbs_.kill();  // the preview helper keeps nothing: ended, not asked
   if (low_memory_) { CloseHandle(low_memory_); low_memory_ = nullptr; }
+  erase_commit(true);
   recent_thumbs_.stop();  // (its worker is let go: a frame being written is finished or dropped)
   // a short grace so the engine can close the audio device and finish a frame being saved;
   // the window is already gone, so nobody waits for it
@@ -7823,6 +8156,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_ACTIVATEAPP:
       if(!w&&!closing_app_) {play_.cancel_queue_gesture();ensure_anim();}
       if(w) { set_hidden(false); poll_fast(); }  // brought forward: in view at once, not at the next check
+      if (w && mode_ == Mode::Home) read_home_folder(false);  // (1.4.2: something may have arrived in the folder meanwhile)
       break;
     case WM_APP_QUEUE_CANCEL:
     case WM_CANCELMODE:
@@ -7989,6 +8323,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_APP_HOME_THUMB:
       on_home_thumb(reinterpret_cast<RecentThumbResult*>(l));
       return 0;
+    case WM_APP_SUB_SYNC: sync_answer((SubSyncer::Answer*)l); return 0;
     case WM_APP_SOUND_PARTS: {
       if (w == 1) {  // the look-up (sound_tick)
         std::unique_ptr<SoundFinder::LookUp> r(reinterpret_cast<SoundFinder::LookUp*>(l));
@@ -8004,6 +8339,16 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       }
       return 0;
     }
+    case WM_APP_HOME_FOLDER:
+      on_home_folder(reinterpret_cast<HomeFolderJob*>(l));
+      return 0;
+    case WM_DEVICECHANGE:
+      // (a drive came or went: the folder on the home may be on it)
+      if (w == 0x8000 /*DBT_DEVICEARRIVAL*/ || w == 0x8004 /*DBT_DEVICEREMOVECOMPLETE*/) {
+        forget_drive_kinds();  // (the letter may be another disk now)
+        if (mode_ == Mode::Home) read_home_folder(true);
+      }
+      break;
     case WM_APP_RECENTS: {
       auto* missing = reinterpret_cast<std::vector<std::wstring>*>(l);
       if ((unsigned)w == recents_gen_) {
@@ -8133,7 +8478,20 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       ch_ = HIWORD(l);
       // an edge held (not only a move): the light around the window steps out until it is let go
       if (in_sizemove_ && !resizing_ && (cw_ != sizemove_start_.cx || ch_ != sizemove_start_.cy)) resizing_ = true;
+      // (1.4.2, Biel 26/11) the menus mid-drag: laid out in the scale the window will have when the
+      // edge is let go, not the one held (Settings, at the old size in a window grown too small for
+      // it, ran through its fitting stages down to smaller pixels, and jumped back on release)
+      if (resizing_ && cw_ > 0 && ch_ > 0) {
+        const double live = scale_for(cw_, ch_, store_.ui_scale);
+        play_.in.sizing_base = live;
+        play_.in.sizing_s = play_scale_from(live, store_.ui_scale);
+      } else play_.in.sizing_s = play_.in.sizing_base = 0;
       home_.chrome.maximized = play_.chrome.maximized = IsZoomed(hwnd_) != 0;
+      // a song's framing for the new size, said before the engine's window takes it (1.4.2, Biel
+      // 28/11: maximized from the narrow strip, the engine drew its first 4K frame with the strip's
+      // zoom and pan, the picture far off to the left and a crop one pixel wide, and Cue fell. The
+      // cover stays where it was on screen; the glide to the new composition starts from there)
+      if (!home_enter_pending_) frame_for_new_size(!in_sizemove_ && !geom_.on);  // (a glide: on its way, never waited for)
       if (video_ && !home_enter_pending_) SetWindowPos(video_, nullptr, 0, 0, cw_, ch_, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS);
       // the engine's own window gets the new size right away, asynchronously (its thread does the
       // resize; ours never waits on it), instead of whenever it notices the parent changed
@@ -8200,7 +8558,8 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_WINDOWPOSCHANGED:
       // Native resize notifications arrive synchronously inside step_geom. A
       // fading halo must not rebuild its pixel geometry in the middle of a glide.
-      ambient_.follow(hwnd_, in_sizemove_ || geom_.on || home_enter_pending_ || fullscreen_transition_);
+      // (28/11: not while Cue closes: the light is going out on a thread of its own, see quit_now)
+      if (!closing_app_) ambient_.follow(hwnd_, in_sizemove_ || geom_.on || home_enter_pending_ || fullscreen_transition_);
       scene_.follow(hwnd_, s_);
       news_host_.follow(hwnd_, s_);
       break;
@@ -8303,6 +8662,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_EXITSIZEMOVE: {
       in_sizemove_ = false;
       resizing_ = false;
+      play_.in.sizing_s = play_.in.sizing_base = 0;  // (the scale they were laid out in is the window's now)
       if (mini_player_) mini_settle();  // where it was let go, or into a corner right beside it
       mini_drag_ = false;
       refresh_display_rate();  // it may have moved to a monitor with another refresh rate
@@ -8357,6 +8717,9 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       else if (w == T_WAKE) { KillTimer(hwnd_, T_WAKE); ensure_anim(); }
       else if (w == T_SAVE) { save_position(); cue_log_flush(); }
       else if (w == T_PERSIST) save_now();
+      else if (w == T_HOME_FOLDER) on_home_folder_timer();
+      else if (w == T_WARM) warm_shaders_check();
+      else if (w == T_SUB_SYNC) { KillTimer(hwnd_, T_SUB_SYNC); if (!sync_track_.empty()) sync_start(false, false, false); }
       else if (w == T_MAINTENANCE) {
         // a state.json from before 1.4 held the phones' credentials in the clear: sealed once,
         // after the start has settled (also when the remote stays off)
@@ -8385,6 +8748,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       else if (w == T_QUEUE) { queue_thumbnail_tick(); }
       else if (w == T_VOLUME) step_volume();
       else if (w == T_SEEK_FADE) step_seek_fade(now());
+      else if (w == T_CLOSE_GAIN) step_close_gain();
       else if (w == T_SKIP_DIP) step_dip(now());
       else if (w == T_AUDIO_DEVICE) { KillTimer(hwnd_, T_AUDIO_DEVICE); recover_audio(); }
       else if (w == T_HOME_SHOT) { KillTimer(hwnd_, T_HOME_SHOT); next_home_shot(); }
@@ -8469,6 +8833,8 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       }
       else if (w == T_POLL && mode_ == Mode::Play) {
         sync_time_watch();
+        warm_watch_drops();  // (first: frames the warm-up cost are not the sync's)
+        sync_watch_drops();
         update_music_rest();
         if (music_rest_ && cloud_pending_ && !cloud_inflight_) update_blur_cloud();  // (no frames run while minimized)
         // (a song opening, with --log: which part of the poll took the time)
@@ -8569,7 +8935,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
           accent_media_t_ = play_.in.time;
           // (17/11) a moment ahead: the frame that will be on screen when its colours come back
           // (see LightTiming); the same samples as before, none more
-          // (the light flows to it over the wait until the next one, in film seconds: LightFlow)
+          // (the light follows it at the pace the colours were going, in film seconds: LightFlow)
           light_every_ = colour_pace_.interval((store_.ambient && ambient_.active() && !mini_player_ ? 1.5 : 4.0) * device_.colour_interval_scale()) *
                          std::max(0.25, play_.in.speed);
           accent_want_ = std::min(play_.in.time + LightTiming::lead(colour_pace_.cost(), play_.in.speed, play_.in.paused),
@@ -8645,9 +9011,11 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       if (mode_ == Mode::Home) {
         HomeAction a = home_.mouse_down(GET_X_LPARAM(l), GET_Y_LPARAM(l), now());
         if (a.a == HomeAct::Settings) open_home_settings();
-        if(a.a==HomeAct::OpenFolder) {auto p=pick_folder_dialog(hwnd_);if(!p.empty())queue_folder(p,true);}
+        if (a.a == HomeAct::ShowFolder) { if (a.index < 0) choose_home_folder(); else set_home_folder_on(a.index == 1); }
+        if (a.a == HomeAct::ForgetFolder) forget_home_folder();
     if (a.a == HomeAct::OpenDialog) { auto f = open_file_dialog(hwnd_, DialogKind::Video); if (!f.empty()) handle_files(f); }
-        else if (a.a == HomeAct::ClearRecents) { home_.clear_animated(now(), &home_back_); store_.clear_recents(); save_state(); refresh_recents(); ensure_anim(); }
+        else if (a.a == HomeAct::ClearRecents) erase_history();
+        else if (a.a == HomeAct::UndoErase) undo_erase();
         else if (a.a == HomeAct::EggSeen) { store_.eggs_seen = home_.eggs_seen; save_state(); }
         else if (a.a == HomeAct::WinMin) { ambient_.vanish(); ShowWindow(hwnd_, SW_MINIMIZE); }
         else if (a.a == HomeAct::WinPin) toggle_pin();
@@ -8656,7 +9024,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         else if (a.a == HomeAct::Update) start_update();
         else if (a.a == HomeAct::Language) set_language_pref(a.index);
         else if (a.a == HomeAct::Remote) open_remote_scene();
-        else if (a.a == HomeAct::Covers) set_home_covers(a.index == 1);
+        else if (a.a == HomeAct::ShowRecents) set_show_recents(a.index == 1);
         else if (a.a == HomeAct::News) show_news(true);
         else if (a.a == HomeAct::NewsClose) close_news_line();
         else if (a.a == HomeAct::Survey || a.a == HomeAct::SurveyClose) answer_survey(a.a == HomeAct::Survey);
@@ -8707,9 +9075,9 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       return 0;
     case WM_ENDSESSION:
       // Windows is logging off or shutting down (no WM_CLOSE comes): keep the place in the film
-      if (w) { save_position(); save_now(true); }
+      if (w) { save_position(); save_now(true); erase_commit(true); }
       return 0;
-    case WM_DESTROY: media_controls_.detach(); sound_finder_.stop(); PostQuitMessage(0); return 0;
+    case WM_DESTROY: media_controls_.detach(); sound_finder_.stop(); sub_syncer_.stop(); PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(hwnd_, m, w, l);
 }

@@ -60,12 +60,16 @@ void HomeView::clear_fx(double now, double& title_k, double& empty_k) const {
   empty_k = ease_out(std::clamp((now - start - kClearTitle * 0.45) / (kClearTitle * 0.75), 0.0, 1.0));
 }
 
-void HomeView::clear_animated(double now, Canvas* scratch) {
+void HomeView::clear_animated(double now, Canvas* scratch, bool keep_menu) {
   ghosts_.clear();
   if (rows.empty() || reduce_motion() || w <= 0 || h <= 0) return;
-  // the list as it is on screen, without the menu (it goes at the click) or a hover
+  // the list as it is on screen, without the menu (it goes at the click, unless it stays open:
+  // "apagar histórico" offers "desfazer" in it) or a hover
+  const bool menu_was = menu_;
+  const Fade fade_was = menu_fade_;
   menu_ = false;
   menu_fade_.v = menu_fade_.target = 0;
+  struct Back { HomeView* h; bool keep, menu; Fade fade; ~Back() { if (keep) { h->menu_ = menu; h->menu_fade_ = fade; } } } back{this, keep_menu, menu_was, fade_was};
   const int keep_focus = focus_;
   focus_ = -1;
   std::vector<double> keep_hov = hov_;
@@ -74,7 +78,7 @@ void HomeView::clear_animated(double now, Canvas* scratch) {
   Canvas& snap = scratch ? *scratch : own;
   render(snap, now);
   hov_ = keep_hov;
-  focus_ = keep_focus == kMenuClear ? -1 : keep_focus;
+  focus_ = keep_focus == kMenuClear && !keep_menu ? -1 : keep_focus;  // (kept open: on the line, now "desfazer")
   std::vector<Rect> leaving;
   if (cont_) leaving.push_back(r_cont_label_.grow(2 * s));  // ("continuar" leaves first, with its entry)
   leaving.insert(leaving.end(), r_rows_.begin(), r_rows_.end());
@@ -109,7 +113,9 @@ Rect HomeView::list_band() const {
 
 Rect HomeView::list_reach() const {
   Rect band = r_title_;
-  for (const Rect& r : {r_list_, r_dots_, r_cont_label_}) {
+  // ("mostrar na tela inicial" off: r_list_ is only where the pointer shows the ···; "abra um arquivo" and
+  // "configurações" inside it are not the list, and stay when the Settings panel stands beside them)
+  for (const Rect& r : {has_list() ? r_list_ : Rect{}, r_dots_, r_cont_label_}) {
     if (r.w <= 0 || r.h <= 0) continue;
     const int x0 = std::min(band.x, r.x), y0 = std::min(band.y, r.y);
     band = {x0, y0, std::max(band.r(), r.r()) - x0, std::max(band.b(), r.b()) - y0};
@@ -117,15 +123,19 @@ Rect HomeView::list_reach() const {
   return band.grow(2 * s);
 }
 
-void HomeView::cover_list(bool on) { list_cover_.target = on ? 1.0 : 0.0; }
+void HomeView::cover_list(bool on) { list_cover_.target = on ? kListDim : 0.0; }
 
-void HomeView::swap_animated(double now, Canvas* scratch) {
+void HomeView::swap_animated(double now, Canvas* scratch, bool keep_menu) {
   swap_t0_ = -10;
   swap_old_ = Canvas{};
   if (reduce_motion() || w <= 0 || h <= 0 || leave_t0_ > 0) return;
-  // the list as it is on screen, without the menu (it goes at the click) or a hover
+  // the list as it is on screen, without the menu (it goes at the click, unless it stays open:
+  // "mostrar na tela inicial") or a hover
+  const bool menu_was = menu_;
+  const Fade fade_was = menu_fade_;
   menu_ = false;
   menu_fade_.v = menu_fade_.target = 0;
+  struct Back { HomeView* h; bool keep, menu; Fade fade; ~Back() { if (keep) { h->menu_ = menu; h->menu_fade_ = fade; } } } back{this, keep_menu, menu_was, fade_was};
   std::vector<double> keep_hov = hov_;
   for (size_t k = 0; k < rows.size() && k < hov_.size(); ++k) hov_[k] = 0;
   // only the list's band is drawn for it (a clip: the same drawing code, nothing else touched):
@@ -249,6 +259,9 @@ void HomeView::layout() {
     else if (CW >= 400) { p.tw = 32; p.th = 18; }
     p.cont = pics && !all_rows_.empty() && all_rows_[0].progress >= 0 && all_rows_[0].progress < 1 &&
              all_rows_[0].kind != HomeKind::Music && !(all_rows_[0].audio && all_rows_[0].kind == HomeKind::Video);
+    // (a folder shown: only the recents' entry the App put first stands apart; a file of the folder
+    // left halfway is one of its entries, with its rule)
+    if (folder_on) p.cont = pics && folder_cont && !all_rows_.empty();
     // its picture: the list's own nearly three times over where the column has room (it is the
     // one thing on the home meant to be opened), twice where it is narrower; 16:9 always
     const int lw = x1 - x0;
@@ -269,7 +282,8 @@ void HomeView::layout() {
     // (with pictures, the last one's bottom edge: 3 px lower than the rule)
     const int last = p.th >= 27 ? 30 : 27;
     const int list_seen = p.count == 0 || p.rest == 0 ? 21 + 10 : kTitleGap - 3 + (n - 1) * kRowPitch + last - 2;
-    p.seen = p.cont ? (kTitleGap - 3 + p.card_h - 2) + (p.rest > 0 ? kContGap + list_seen : 0) : list_seen;
+    // (a folder shown keeps its title under "continuar" even with nothing in it: its line says why)
+    p.seen = p.cont ? (kTitleGap - 3 + p.card_h - 2) + (p.rest > 0 || folder_on ? kContGap + list_seen : 0) : list_seen;
     return p;
   };
   const Plan P = plan(covers), other = plan(!covers);
@@ -280,7 +294,7 @@ void HomeView::layout() {
   rows.assign(all_rows_.begin(), all_rows_.begin() + P.count);
   if (focus_ >= (int)rows.size() && focus_ < kOpen) focus_ = -1;
   const int rest = P.rest;
-  recent_title_ = !cont_ || rest > 0;
+  recent_title_ = !cont_ || rest > 0 || folder_on;
   int n = std::max(1, rest);
   int y0 = (int)std::lround(H / 2.0 - std::max(P.seen, other.seen) / 2.0 - 1);
   r_rows_.clear();
@@ -298,17 +312,33 @@ void HomeView::layout() {
     r_rows_.push_back({(x0 - 6) * s, (yr + kTitleGap - 3 + (i - lead) * kRowPitch) * s, (x1 - x0 + 12) * s, kRowH * s});
   const int block = (cont_ ? cont_extra : 0) + kTitleGap + n * kRowPitch;
   r_list_ = {(x0 - 8) * s, y0 * s - 6 * s, (x1 - x0 + 16) * s, (block + 12) * s};
+  if (!has_list()) {
+    // (1.4.2) "mostrar na tela inicial" off (and no folder shown): no list. "recentes" stays (quiet: its ··· brings the list
+    // back), and "abra um arquivo" and "configurações" leave the eyes for its column, level with them
+    rows.clear(); r_rows_.clear(); cont_ = false; recent_title_ = true; r_cont_label_ = {};
+    if (focus_ >= 0 && focus_ < kOpen) focus_ = -1;
+    const int oy = (int)std::lround(face.cy / s - 19);
+    r_open_ = {(x0 - 5) * s, oy * s, (iw + 10) * s, 18 * s};
+    r_settings_ = {(x0 - 5) * s, (oy + 20) * s, (11 + 6 + text_w(tr(str::settings_title), 1) + 10) * s, 18 * s};
+    r_title_ = {x0 * s, (oy - 26) * s, (x1 - x0) * s, 12 * s};
+    r_dots_ = {(x1 - 8) * s, r_title_.y, 11 * s, 10 * s};
+    r_list_ = {(x0 - 8) * s, r_title_.y - 6 * s, (x1 - x0 + 16) * s, (26 + 40 + 6) * s};
+  }
   layout_menu();
   layout_update();
   layout_survey();
 }
 
 std::string HomeView::menu_label(int id) const {
-  if(id==kMenuFolder)return tr(str::queue_folder);
+  // (1.4.2, Biel 25/11) what the column shows, one or the other, checked as the languages are:
+  // "recentes", the folder (a long name ends in "…": the menu keeps its size), "escolher pasta…"
+  if (id == kMenuSrcRecents) return tr(str::home_recents);
+  if (id == kMenuSrcFolder) return fit_end(folder_name, 120, 1);
+  if (id == kMenuFolder) return tr(str::home_pick_folder);
   if (id == kMenuLang) return tr(str::more_language);
-  if (id == kMenuClear) return tr(str::home_clear_recents);
+  if (id == kMenuClear) return tr(erased_ ? str::home_history_erased : str::home_erase_history);
   if (id == kMenuRemote) return tr(str::remote_title);
-  if (id == kMenuCovers) return tr(str::home_show_pictures);
+  if (id == kMenuKeep) return tr(str::home_show_recents);
   if (id == kLangOpt) return tr(str::language_auto);
   if (id > kLangOpt && id <= kLangOpt + i18n::kLangCount) return i18n::native_name((i18n::Lang)(id - kLangOpt - 1));
   return "";
@@ -318,37 +348,103 @@ std::string HomeView::menu_label(int id) const {
 void HomeView::layout_menu() {
   menu_ids_.clear();
   r_menu_items_.clear();
+  r_undo_ = {};
   if (menu_lang_) {
     for (int i = 0; i <= i18n::kLangCount; ++i) menu_ids_.push_back(kLangOpt + i);
   } else {
+    // what the column shows, first: the recents (while shown on the home) or the folder (one or the
+    // other), then a folder to choose; set apart from the rest by a hairline
+    if (show_recents || src_rec_.v > 0) menu_ids_.push_back(kMenuSrcRecents);
+    if (!folder_name.empty()) menu_ids_.push_back(kMenuSrcFolder);
     menu_ids_.push_back(kMenuFolder);
     menu_ids_.push_back(kMenuLang);
     // ("show pictures" moved to Settings on 15/11: the home's own choice, beside its interface)
     if (remote_available) menu_ids_.push_back(kMenuRemote);
-    if (!rows.empty()) menu_ids_.push_back(kMenuClear);
+    // (1.4.2) the recents' own pair, set apart by the hairline: "mostrar na tela inicial" with its
+    // switch, and "apagar histórico" while there is something to erase (shown or not), or just erased
+    menu_ids_.push_back(kMenuKeep);
+    if (erased_ || has_recents || (show_recents && !folder_on && !rows.empty())) menu_ids_.push_back(kMenuClear);
   }
   int words = 0;
-  for (int id : menu_ids_) words = std::max(words, text_w(menu_label(id), 1));
-  // the player's menus: an icon column, the words on one column, rows of 18 px, the destructive
-  // entry set apart by a hairline, the same sheet and corners
+  // (the switch where the language's chevron sits: its 14 px and 4 of air past the chevron's room)
+  // (the folder's line: its × at the end, where the chevron sits)
+  // ("apagar histórico" erased: "desfazer" at its end, an icon and the word, in its own little room)
+  const int undo_w = 4 + 7 + 4 + text_w(tr(str::toast_undo), 1) + 5;
+  for (int id : menu_ids_) words = std::max(words, text_w(menu_label(id), 1) + (id == kMenuKeep ? kSwitchW + 10 - 16 + 4 : 0));
+  if (!menu_lang_) words = std::max(words, text_w(tr(str::home_history_erased), 1) + 10 + undo_w - 16 + 2);
+  // the player's menus: an icon column, the words on one column, rows of 18 px, the recents' pair
+  // set apart by a hairline, the same sheet and corners
   const int lead = 23, trail = menu_lang_ ? 8 : 16;  // check / icon column, chevron
-  const int rule = !menu_lang_ && !menu_ids_.empty() && menu_ids_.back() == kMenuClear ? kMenuRule : 0;
+  // hairlines above "idioma" and above "mostrar na tela inicial": the column's choice, the rest, the recents'
+  auto rule_above = [&](size_t i) { return !menu_lang_ && i > 0 && (menu_ids_[i] == kMenuLang || menu_ids_[i] == kMenuKeep); };
+  int rules = 0;
+  for (size_t i = 0; i < menu_ids_.size(); ++i) rules += rule_above(i);
+  const int rule = rules * kMenuRule;
   const int x1 = r_title_.r() / s, y0 = r_title_.y / s;
+  const int W = std::max(150, 2 + lead + words + trail + 2);
   // a short window: the rows close up (to 14 px), then the menu rises until it fits
   const int n = std::max(1, (int)menu_ids_.size()), room = (int)(h / s) - 6 - (y0 + 15);
   const int row = std::clamp((room - kMenuInset - kMenuFoot - rule) / n, 14, kMenuRow);
-  const int W = std::max(150, 2 + lead + words + trail + 2), H = kMenuInset + kMenuFoot + row * n + rule;
-  const int top = std::max(4, std::min(y0 + 15, (int)(h / s) - 6 - H));
+  // "recentes" closing (turned off with the menu open): its line's height goes to nothing
+  auto row_h = [&](size_t i) { return menu_ids_[i] == kMenuSrcRecents ? (int)std::lround(row * src_rec_.v) : row; };
+  std::vector<int> off(menu_ids_.size());
+  int at = kMenuInset;
+  for (size_t i = 0; i < menu_ids_.size(); ++i) { if (rule_above(i)) at += kMenuRule; off[i] = at; at += row_h(i); }
+  const int H = at + kMenuFoot;
+  int top = std::max(4, std::min(y0 + 15, (int)(h / s) - 6 - H));
+  // the switch just turned: its line stays where it is (under the pointer), the top moves instead
+  if (pin_ && !menu_lang_)
+    for (size_t i = 0; i < menu_ids_.size(); ++i)
+      if (menu_ids_[i] == kMenuKeep) top = std::clamp((int)std::lround(pin_y_ / s) - off[i], 4, std::max(4, (int)(h / s) - 6 - H));
   r_menu_ = {(x1 + 3 - W) * s, top * s, W * s, H * s};  // (its right edge under the ···'s)
+  r_forget_ = {};
   for (size_t i = 0; i < menu_ids_.size(); ++i) {
-    int extra = rule && menu_ids_[i] == kMenuClear ? rule : 0;
-    r_menu_items_.push_back({r_menu_.x + 2 * s, r_menu_.y + (kMenuInset + row * (int)i + extra) * s, (W - 4) * s, row * s});
+    r_menu_items_.push_back({r_menu_.x + 2 * s, r_menu_.y + off[i] * s, (W - 4) * s, row_h(i) * s});
+    const Rect& ir = r_menu_items_.back();
+    if (menu_ids_[i] == kMenuSrcFolder) r_forget_ = {ir.r() - 16 * (int)s, ir.y, 16 * (int)s, ir.h};
+    if (menu_ids_[i] == kMenuClear && erased_) { const int uw = (int)std::lround(undo_w * s), m = (int)std::lround(2 * s); r_undo_ = {ir.r() - uw - m, ir.y + m, uw, ir.h - 2 * m}; }
   }
+  // (pinned: to the very pixel, whatever the interface size rounds to)
+  if (pin_ && !menu_lang_)
+    for (size_t i = 0; i < menu_ids_.size(); ++i)
+      if (menu_ids_[i] == kMenuKeep) {
+        const int d = pin_y_ - r_menu_items_[i].y;
+        if (d == 0 || r_menu_.y + d < 0 || r_menu_.b() + d > h) break;
+        r_menu_.y += d;
+        for (Rect& r : r_menu_items_) r.y += d;
+        if (r_forget_.w > 0) r_forget_.y += d;
+        if (r_undo_.w > 0) r_undo_.y += d;
+      }
 }
 
+// "mostrar na tela inicial": the switch turns, the menu stays open (it can be turned back on at
+// once) and goes with its column: the column rises or drops (the list going or coming), and the
+// menu keeps hanging from the ···, up or down with it. (1.4.2, Biel 25/11 22:12: until then the
+// switch's line stayed under the pointer and the menu was left behind, away from its ···.)
+HomeAction HomeView::toggle_show() {
+  pin_ = false;
+  return {HomeAct::ShowRecents, show_recents ? 0 : 1};
+}
+
+// "apagar histórico": erased at once, no box asking first; the same line then offers "desfazer"
+// (the whole line is its button) until the menu closes
+HomeAction HomeView::erase_or_undo() {
+  for (size_t i = 0; i < menu_ids_.size(); ++i)
+    if (menu_ids_[i] == kMenuKeep) { pin_ = true; pin_y_ = r_menu_items_[i].y; }
+  erased_ = !erased_;
+  layout_menu();
+  return {erased_ ? HomeAct::ClearRecents : HomeAct::UndoErase, -1};
+}
+
+
+
 void HomeView::open_menu(bool lang) {
+  // (back from the language's list, Esc: the same menu, so a "histórico apagado · desfazer" just
+  // offered stays; it went, and the history stayed erased with no way back until the menu closed)
+  const bool back = menu_ && menu_lang_ && !lang;
   menu_ = true;
   menu_lang_ = lang;
+  if (!lang) { if (!back) erased_ = false; pin_ = false; src_rec_.v = src_rec_.target = show_recents ? 1 : 0; }  // (opened again: as it is now)
   layout_menu();
   if (kb_) focus_ = menu_ids_.empty() ? -1 : (lang ? kLangOpt + language + 1 : menu_ids_[0]);
 }
@@ -476,6 +572,7 @@ void HomeView::layout_update() {
 
 int HomeView::hit(int x, int y) const {
   if (menu_ && r_menu_.contains(x, y)) {
+    if (r_forget_.contains(x, y)) return kMenuForget;
     for (size_t i = 0; i < r_menu_items_.size(); ++i)
       if (r_menu_items_[i].contains(x, y)) return menu_ids_[i];
     return kMenuPad;
@@ -598,7 +695,8 @@ uint64_t HomeView::eyes_only_key(double now) const {
   mixin((uint64_t)(int64_t)title_from_y_);
   mixin(settings_lit);
   for (const Rect& r : {r_open_, r_settings_, r_title_, r_dots_, r_menu_, r_list_, r_update_, r_update_skip_, r_news_, r_news_close_, r_cont_label_}) rect(r);
-  mixin(cont_); mixin(recent_title_); mixin(covers);
+  mixin(cont_); mixin(recent_title_); mixin(covers); mixin(show_recents); mixin(erased_); mixin(pin_); num(src_rec_.v);
+  str(folder_name); mixin(folder_on); mixin((uint64_t)folder_state); mixin(folder_cont); mixin(has_recents);
   for (const Rect& r : r_rows_) rect(r);
   mixin((uint64_t)(int64_t)thumb_w_); mixin((uint64_t)(int64_t)thumb_h_);
   // what the drawing reads from outside the home: the words' language, the palette, reduced motion
@@ -643,12 +741,17 @@ HomeAction HomeView::mouse_down(int x, int y, double now) {
     default: break;
   }
   int hh = hit(x, y);
-  bool in_menu = hh == kMenuFolder || hh == kMenuCovers || hh == kMenuPad || hh == kMenuClear || hh == kMenuLang || hh == kMenuRemote || (hh >= kLangOpt && hh <= kLangOpt + i18n::kLangCount);
+  bool in_menu = hh == kMenuFolder || hh == kMenuSrcRecents || hh == kMenuSrcFolder || hh == kMenuForget || hh == kMenuPad || hh == kMenuClear || hh == kMenuLang || hh == kMenuRemote || hh == kMenuKeep || (hh >= kLangOpt && hh <= kLangOpt + i18n::kLangCount);
   if (menu_ && !in_menu && hh != kDots) { menu_ = false; return {}; }
   if (hh == kMenuPad) return {};
-  if(hh==kMenuFolder) {menu_=false;return {HomeAct::OpenFolder,-1};}
-  if (hh == kMenuClear) { menu_ = false; return {HomeAct::ClearRecents, -1}; }
-  if (hh == kMenuCovers) { menu_ = false; return {HomeAct::Covers, covers ? 0 : 1}; }
+  // (a choice of what shows closes the menu, as a language does; the × lets the folder go and
+  // leaves the menu open, the folder's line gone from it)
+  if (hh == kMenuSrcRecents) { menu_ = false; return folder_on ? HomeAction{HomeAct::ShowFolder, 0} : HomeAction{}; }
+  if (hh == kMenuSrcFolder) { menu_ = false; return folder_on ? HomeAction{} : HomeAction{HomeAct::ShowFolder, 1}; }
+  if (hh == kMenuForget) return {HomeAct::ForgetFolder, -1};
+  if (hh == kMenuFolder) { menu_ = false; return {HomeAct::ShowFolder, -1}; }
+  if (hh == kMenuClear) return erase_or_undo();
+  if (hh == kMenuKeep) return toggle_show();
   if (hh == kMenuRemote) { menu_ = false; return {HomeAct::Remote, -1}; }
   if (hh == kMenuLang) { open_menu(true); return {}; }
   if (hh >= kLangOpt && hh <= kLangOpt + i18n::kLangCount) return {HomeAct::Language, hh - kLangOpt - 1};
@@ -680,7 +783,8 @@ HomeAction HomeView::key(const std::string& k, bool shift, double now) {
   if (engine_problem.empty()) { order.push_back(kOpen); order.push_back(kSettings); }
   for (int i = 0; i < (int)rows.size(); ++i) order.push_back(i);
   order.push_back(kDots);
-  if (menu_) for (int id : menu_ids_) order.push_back(id);
+  // (the folder's × is a stop of its own, right after its line)
+  if (menu_) for (int id : menu_ids_) { order.push_back(id); if (id == kMenuSrcFolder) order.push_back(kMenuForget); }
   if (!update_version.empty() && !update_busy) order.push_back(kUpdate);
   if (news) { order.push_back(kNews); order.push_back(kNewsClose); }
   if (survey_shown() && survey_fits_) { order.push_back(kSurveyGo); order.push_back(kSurveyNo); }
@@ -706,9 +810,12 @@ HomeAction HomeView::key(const std::string& k, bool shift, double now) {
     if (focus_ == kSurveyGo) { focus_ = -1; return {HomeAct::Survey, -1}; }
     if (focus_ == kSurveyNo) { focus_ = -1; return {HomeAct::SurveyClose, -1}; }
     if (focus_ == kDots) { if (menu_) menu_ = false; else open_menu(false); }
-    else if(focus_==kMenuFolder) {menu_=false;focus_=-1;return {HomeAct::OpenFolder,-1};}
-    else if (focus_ == kMenuClear) { menu_ = false; focus_ = -1; return {HomeAct::ClearRecents, -1}; }
-    else if (focus_ == kMenuCovers) { menu_ = false; focus_ = -1; return {HomeAct::Covers, covers ? 0 : 1}; }
+    else if (focus_ == kMenuSrcRecents) { menu_ = false; focus_ = -1; return folder_on ? HomeAction{HomeAct::ShowFolder, 0} : HomeAction{}; }
+    else if (focus_ == kMenuSrcFolder) { menu_ = false; focus_ = -1; return folder_on ? HomeAction{} : HomeAction{HomeAct::ShowFolder, 1}; }
+    else if (focus_ == kMenuForget) { focus_ = kMenuSrcRecents; return {HomeAct::ForgetFolder, -1}; }
+    else if (focus_ == kMenuFolder) { menu_ = false; focus_ = -1; return {HomeAct::ShowFolder, -1}; }
+    else if (focus_ == kMenuClear) return erase_or_undo();
+    else if (focus_ == kMenuKeep) return toggle_show();
     else if (focus_ == kMenuRemote) { menu_ = false; focus_ = -1; return {HomeAct::Remote, -1}; }
     else if (focus_ == kMenuLang) open_menu(true);
     else if (focus_ >= kLangOpt && focus_ <= kLangOpt + i18n::kLangCount) return {HomeAct::Language, focus_ - kLangOpt - 1};
@@ -898,6 +1005,18 @@ bool HomeView::tick(double now, double dt) {
   if (!notice.empty() && now > notice_until) { notice.clear(); moving = true; }
   menu_fade_.target = menu_ ? 1.0 : 0.0;
   moving |= menu_fade_.step(dt);
+  if (!menu_) pin_ = false;
+  // "recentes" in the menu: closes up when the switch turns off (in 0.16 s; at once with "reduzir
+  // movimento"), opens the same way when it turns back on
+  src_rec_.target = show_recents ? 1.0 : 0.0;
+  if (!menu_ || menu_lang_) src_rec_.v = src_rec_.target;
+  else if (reduce_motion()) { if (src_rec_.v != src_rec_.target) { src_rec_.v = src_rec_.target; layout_menu(); moving = true; } }
+  else if (src_rec_.v != src_rec_.target) {
+    const double d = dt / 0.16;
+    src_rec_.v = src_rec_.target > src_rec_.v ? std::min(src_rec_.target, src_rec_.v + d) : std::max(src_rec_.target, src_rec_.v - d);
+    layout_menu();
+    moving = true;
+  }
   {
     // the survey's card: in when wanted and there is room, gone as the home leaves (its place is
     // looked at again while it is wanted: the version's line may come or go meanwhile)
@@ -944,7 +1063,7 @@ bool HomeView::tick(double now, double dt) {
 }
 
 double HomeView::next_event(double now) const {
-  if (egg_ || iris_opening(now) || chrome.vis.v != chrome.vis.target || leave_t0_ > 0 || now - enter_t0_ < 0.45 || menu_fade_.v != menu_fade_.target || menu_fade_.v != (menu_ ? 1.0 : 0.0) || thumbs_fading(now) || !ghosts_.empty() ||
+  if (egg_ || iris_opening(now) || chrome.vis.v != chrome.vis.target || leave_t0_ > 0 || now - enter_t0_ < 0.45 || menu_fade_.v != menu_fade_.target || menu_fade_.v != (menu_ ? 1.0 : 0.0) || (menu_ && src_rec_.v != (show_recents ? 1.0 : 0.0)) || thumbs_fading(now) || !ghosts_.empty() ||
       list_moving(now) || list_in(now) < 1 || list_cover_.v != list_cover_.target) return 0;
   double t = face.next_event(now);
   if (!notice.empty()) t = std::min(t, notice_until - now);
@@ -1276,7 +1395,8 @@ void HomeView::render(Canvas& c, double now) {
     else if (!notice.empty()) { label = notice; show_icon = false; }
     double ha = show_icon ? hov(kOpen) : 0.0;
     int tw = text_w(label, s) + (show_icon ? 17 * s : 0);
-    int x = (int)face.cx - tw / 2;
+    // ("mostrar na tela inicial" off: in the list's column, under "recentes")
+    int x = has_list() ? (int)face.cx - tw / 2 : r_open_.x + 5 * s;
     int y = r_open_.y + 3 * s;
     // (the box: 5 px of art each side of the ink; the words end with a pixel of advance, not ink: 16/11)
     if (ha > 0) c.cornered({x - 5 * s, r_open_.y, tw + 9 * s, r_open_.h}, s, p.hover, ha);
@@ -1289,7 +1409,7 @@ void HomeView::render(Canvas& c, double now) {
     if (show_icon) {
       const double hs = settings_lit ? 1.0 : hov(kSettings);
       const std::string sl = tr(str::settings_title);
-      const int sx = (int)face.cx - tw / 2, sy = r_settings_.y + 3 * s;
+      const int sx = has_list() ? (int)face.cx - tw / 2 : r_settings_.x + 5 * s, sy = r_settings_.y + 3 * s;
       // (its left edge with the line above; the gear sits 2 px into the icons' column, so 7 px of art
       // each side of the ink: 16/11)
       if (hs > 0) c.cornered({(int)(sx - 5 * s), r_settings_.y, (int)(text_w(sl, s) + 28 * s), r_settings_.h}, s, p.hover, hs);
@@ -1305,16 +1425,27 @@ void HomeView::render(Canvas& c, double now) {
   const int tdy = ghosts_.empty() ? 0 : (int)std::lround((title_from_y_ - r_title_.y) * (1 - title_k) / s) * (int)s;
   draw_cont_back(c, now);
   if (cont_) text(c, tr(str::home_continue), r_cont_label_.x, r_cont_label_.y, s, p.fg);
-  if (recent_title_) text(c, tr(str::home_recents), r_title_.x, r_title_.y + tdy, s, p.fg);
+  // (a folder shown: its name, quiet when it is not there; the recents set aside: "recentes", quiet)
+  if (recent_title_) {
+    const bool quiet = folder_on ? folder_state == Folder::Missing : !show_recents;
+    const std::string title = folder_on ? fit_end(folder_name, r_dots_.x - r_title_.x - 6 * s, s) : tr(str::home_recents);
+    text(c, title, r_title_.x, r_title_.y + tdy, s, quiet ? p.dim : p.fg);
+  }
   bool show_dots = menu_ || r_list_.contains(mx_, my_) || r_dots_.contains(mx_, my_) || (kb_ && focus_ == kDots);
   if (show_dots) {
     double on = menu_ ? 1.0 : hov(kDots);
     if (on > 0) c.cornered({r_dots_.x, r_dots_.y + tdy, r_dots_.w, r_dots_.h}, s, p.hover, on);
     c.bitmap(bmp("dots"), r_dots_.x + 3 * s, r_dots_.y + tdy + 5 * s, s, mix(p.dim, p.fg, on));
   }
-  if (rows.empty() && empty_k > 0) {
+  if (rows.empty() && empty_k > 0 && show_recents && !folder_on) {
     const int rise = (int)std::lround((1 - empty_k) * 3) * (int)s;
     text(c, tr(str::home_recents_empty), r_title_.x, r_title_.y + tdy + 21 * s + rise, s, p.faint, empty_k);
+  }
+  // a folder with nothing to show under its name: why, in one quiet line (gone, empty, being read)
+  if (folder_on && folder_state != Folder::List && (int)rows.size() == (cont_ ? 1 : 0)) {
+    const str::Id why = folder_state == Folder::Missing ? str::home_folder_missing
+                         : folder_state == Folder::Reading ? str::home_folder_reading : str::home_folder_empty;
+    text(c, fit_end(tr(why), r_list_.r() - r_title_.x, s), r_title_.x, r_title_.y + 21 * s, s, p.faint);
   }
   for (size_t i = 0; i < ghosts_.size(); ++i) {
     const double k = std::clamp((now - clear_t0_ - kClearStagger * i) / kClearRow, 0.0, 1.0);
@@ -1371,28 +1502,6 @@ void HomeView::render(Canvas& c, double now) {
   // under the Settings panel it steps out the same way (see cover_list)
   if (const double li = std::min(list_in(now), 1 - list_cover_.v); li < 1) c.fill(list_reach(), p.bg, 1 - li);
   draw_swap(c, now);  // (the list changing look: the old one leaving, the new one rising in)
-  if (menu_fade_.v > 0) {
-    // it unfolds from the ···: a short fade and a 3 px drop, and leaves the same way
-    double k = ease_out(menu_fade_.v);
-    int dy = (int)std::lround((1 - k) * 3) * (int)s;
-    draw_panel(c, r_menu_.x, r_menu_.y - dy, r_menu_.w / s, r_menu_.h / s, s, kMenuProfile, p.bg, k, p.edge, 0.95 * k);
-    for (size_t i = 0; i < menu_ids_.size(); ++i) {
-      int id = menu_ids_[i];
-      Rect ir = r_menu_items_[i];
-      ir.y -= dy;
-      double ha = menu_ ? hov(id) : 0.0;
-      if (ha > 0) c.cornered(ir, s, p.hover, ha * k);
-      if (id == kMenuClear && i > 0) c.fill(ir.x + 4 * s, ir.y - (kMenuRule - kMenuRule / 2) * s, ir.w - 8 * s, s, p.edge, k);  // (the player's hairline)
-      bool chosen = (id >= kLangOpt && id - kLangOpt - 1 == language) || (id == kMenuCovers && covers);
-      if (chosen) c.bitmap(bmp("check"), ir.x + 5 * s, ir.y + (ir.h - 5 * s) / 2 / s * s, s, p.fg, k);
-      const char* ic = id == kMenuFolder ? "cue:open-file" : id == kMenuLang ? "globe" : id == kMenuRemote ? "phone" : id == kMenuClear ? "cross" : nullptr;
-      if (ic) action_icon(c, ic, {ir.x + 3 * s, ir.y, 12 * s, ir.h}, s, mix(p.dim, p.fg, ha), k);
-      int ty = ir.y + (ir.h - 12 * s) / 2 + s;
-      text(c, menu_label(id), ir.x + 23 * s, ty, s, chosen ? p.fg : mix(p.dim, p.fg, ha), k);
-      if (id == kMenuLang) c.bitmap(bmp("chev-right5"), ir.r() - (int)std::lround(5 * s) - (int)std::lround(3 * s), ir.y + (ir.h - 5 * s) / 2 / s * s, s, mix(p.dim, p.fg, ha), k);
-    }
-  }
-
   // a newer version: one quiet line, bottom left; a progress whisper while it downloads
   if (!update_version.empty()) {
     layout_update();
@@ -1447,6 +1556,69 @@ void HomeView::render(Canvas& c, double now) {
 
   // the survey's invitation, last of the home's own (under the window's buttons and the fades)
   if (survey_vis_.v > 0 && survey_fits_) draw_survey(c, now, ease_out(survey_vis_.v));
+
+  // (1.4.2) the ··· menu over all of them: it stays open while the list under it changes ("guardar
+  // recentes", "mostrar Filmes"), and a shorter list moved the survey's card under it, on top
+  if (menu_fade_.v > 0) {
+    // it unfolds from the ···: a short fade and a 3 px drop, and leaves the same way
+    double k = ease_out(menu_fade_.v);
+    int dy = (int)std::lround((1 - k) * 3) * (int)s;
+    draw_panel(c, r_menu_.x, r_menu_.y - dy, r_menu_.w / s, r_menu_.h / s, s, kMenuProfile, p.bg, k, p.edge, 0.95 * k);
+    for (size_t i = 0; i < menu_ids_.size(); ++i) {
+      int id = menu_ids_[i];
+      Rect ir = r_menu_items_[i];
+      ir.y -= dy;
+      double ha = menu_ ? hov(id) : 0.0;
+      if (ir.h <= 0) continue;  // ("recentes" closed up)
+      // "recentes" closing up: only what is left of its line is drawn, fading with it
+      const bool part = id == kMenuSrcRecents && src_rec_.v < 1;
+      const bool clip_was = c.clipped;
+      const Rect clip_had = c.clip;
+      double kk = k;
+      if (part) {
+        Rect cr = ir;
+        if (clip_was) { const int x0 = std::max(cr.x, clip_had.x), y0 = std::max(cr.y, clip_had.y); cr = {x0, y0, std::min(cr.r(), clip_had.r()) - x0, std::min(cr.b(), clip_had.b()) - y0}; }
+        if (cr.w <= 0 || cr.h <= 0) continue;
+        c.set_clip(cr);
+        kk = k * src_rec_.v * src_rec_.v;
+        // (drawn as a whole line centred on what is left of it: its words close in from both sides)
+        const int full = r_menu_items_.back().h;
+        ir.y -= (full - ir.h) / 2 / (int)s * (int)s;
+        ir.h = full;
+      }
+      struct Unclip { Canvas& c; bool on, was; Rect had; ~Unclip() { if (on) { if (was) c.set_clip(had); else c.reset_clip(); } } } unclip{c, part, clip_was, clip_had};
+      // "histórico apagado": the line itself is "desfazer"'s button; only the button lights
+      const bool undo = id == kMenuClear && erased_;
+      if (ha > 0 && !undo) c.cornered(ir, s, p.hover, ha * k);
+      if (undo) {
+        Rect ur = r_undo_; ur.y -= dy;
+        if (ha > 0) c.cornered(ur, s, p.hover, ha * k);
+        const Rgb uc = mix(p.dim, p.fg, 0.55 + 0.45 * ha);
+        c.bitmap(bmp("reset"), ur.x + 4 * s, ir.y + (ir.h - 7 * s) / 2 / s * s, s, uc, k);
+        text(c, tr(str::toast_undo), ur.x + (4 + 7 + 4) * s, ir.y + (ir.h - 12 * s) / 2 + s, s, uc, k);
+      }
+      if ((id == kMenuKeep || id == kMenuLang) && i > 0 && !menu_lang_) c.fill(ir.x + 4 * s, ir.y - (kMenuRule - kMenuRule / 2) * s, ir.w - 8 * s, s, p.edge, k);  // (the player's hairline)
+      // the settings' own switch, peach when on, where the language's chevron sits
+      if (id == kMenuKeep) draw_switch(c, ir.r() - (kSwitchW + 4) * s, ir.y + (ir.h - kSwitchH * s) / 2 / s * s, s, show_recents ? 1.0 : 0.0, kPeach, ha, true, k);
+      // the folder's ×: with the pointer (or the keyboard) on its line, at its end
+      if (id == kMenuSrcFolder && menu_) {
+        const double hf = hov(kMenuForget), show = std::max(ha, hf);
+        if (show > 0) {
+          Rect xr = r_forget_; xr.y -= dy;
+          if (hf > 0) c.cornered(xr.grow(-2 * (int)s), s, p.hover, hf * k);
+          c.bitmap(bmp("x-small"), xr.x + (xr.w - 3 * (int)s) / 2 / (int)s * (int)s, ir.y + (ir.h - 3 * s) / 2 / s * s, s, mix(p.dim, p.fg, hf), show * k);
+        }
+      }
+      bool chosen = (id >= kLangOpt && id - kLangOpt - 1 == language) ||
+                    (id == kMenuSrcRecents && !folder_on) || (id == kMenuSrcFolder && folder_on);
+      if (chosen) c.bitmap(bmp("check"), ir.x + 5 * s, ir.y + (ir.h - 5 * s) / 2 / s * s, s, p.fg, kk);
+      const char* ic = id == kMenuFolder ? "cue:open-file" : id == kMenuLang ? "globe" : id == kMenuRemote ? "phone" : id == kMenuClear ? "cross" : id == kMenuKeep ? "clock" : nullptr;
+      if (ic) action_icon(c, ic, {ir.x + 3 * s, ir.y, 12 * s, ir.h}, s, undo ? p.faint : mix(p.dim, p.fg, ha), kk);
+      int ty = ir.y + (ir.h - 12 * s) / 2 + s;
+      text(c, menu_label(id), ir.x + 23 * s, ty, s, chosen ? p.fg : undo ? p.faint : mix(p.dim, p.fg, ha), kk);
+      if (id == kMenuLang) c.bitmap(bmp("chev-right5"), ir.r() - (int)std::lround(5 * s) - (int)std::lround(3 * s), ir.y + (ir.h - 5 * s) / 2 / s * s, s, mix(p.dim, p.fg, ha), k);
+    }
+  }
 
   chrome.draw(c, w);
   double ca, fa;

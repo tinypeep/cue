@@ -32,7 +32,7 @@ struct OnboardingView {
   // from ui_s and the choice (previews and tests). The App fills it before set_size.
   double size_s[4] = {0, 0, 0, 0};
   bool ambient = true;  // what the toggle shows (the App owns the preference)
-  int ui_scale = 2;     // persisted id: -1 pequena, 2 média (default), 0 grande, 1 maior
+  int ui_scale = 2;     // persisted id: -1 pequena, 2 padrão (default), 0 grande, 1 maior
   bool controls_free = false;  // the bar without its background (the App owns the preference)
   bool light_inside = false;  // the window is maximized: the scene's light is drawn around it, inside
   Face face;

@@ -115,6 +115,11 @@ struct State {
   uint32_t cover = 0;  // music: changes with each song that has a cover; 0 = no cover
   bool has_subs = false, subs_on = false;
   double sub_delay = 0;
+  // the automatic sync (1.4.2, as the PC's "sincronia automática"): -1 not for this subtitle
+  // (pictures, none on), 0 off (the delay by hand), 1 on; its phase: 0 quiet, 1 listening, 2 just
+  // set, 3 not sure; and whether the PC can still take its last answer back
+  int sub_sync = -1, sub_sync_phase = 0;
+  bool sub_sync_undo = false;
   int sub_size = 36, sub_size_min = 28, sub_size_max = 72;
   double sub_pos = 93, sub_pos_default = 93, sub_pos_min = 12, sub_pos_max = 97;
   int audio_tracks = 0, audio_index = 0;  // index into the audio tracks (0-based); -1: several

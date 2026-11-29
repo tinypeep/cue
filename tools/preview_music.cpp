@@ -45,6 +45,7 @@ static void run(PlayView& pv, double& now, double secs) {
 // pass), the wings' dots and the cover; outside the picture the window's background `bgc`, with
 // the edge pass's fade toward it
 static bool g_no_wings = false;  // the list's header: the wing pass steps them out
+static bool g_strip = false;     // the strip: its own edge fade (music_edge_fade)
 static Canvas scene(const MusicScene& S, const MusicView& v, int w, int h, Rgb room, Rgb bgc, bool fade_to_bg) {
   Canvas c;
   c.resize(w, h);
@@ -52,17 +53,8 @@ static Canvas scene(const MusicScene& S, const MusicView& v, int w, int h, Rgb r
   const double cx = v.ox + (S.x + S.side / 2.0) * v.f, cy = v.oy + (S.y + S.side / 2.0) * v.f, hh = S.side / 2.0 * v.f;
   MusicVisible vis = music_visible(S, v, w, h);
   // the edge fade widths, as App::update_blur_cloud computes them
-  double e[4] = {0, 0, 0, 0};
-  {
-    const double gx0 = v.ox + S.left_x() * v.f, gx1 = v.ox + (S.right_x() + S.wing_w) * v.f;
-    const double gy0 = v.oy + std::min(S.y, S.wing_y()) * v.f, gy1 = v.oy + std::max(S.y + S.side, S.wing_y() + S.wing_h) * v.f;
-    const double base = 0.24 * std::min(vis.w, vis.h);
-    auto width = [&](bool bar, double gap, double size) { return bar ? std::clamp(std::min(base, gap * 0.85), 0.0, size) / size : 0.0; };
-    e[0] = width(vis.x > 0.5, gx0 - vis.x, vis.w);
-    e[1] = width(vis.x + vis.w < w - 0.5, vis.x + vis.w - gx1, vis.w);
-    e[2] = width(vis.y > 0.5, gy0 - vis.y, vis.h);
-    e[3] = width(vis.y + vis.h < h - 0.5, vis.y + vis.h - gy1, vis.h);
-  }
+  double e[4];
+  music_edge_fade(S, v, vis, w, h, g_strip, false, e);
   auto sm = [](double a, double b, double x) { double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); };
   for (int y = 0; y < h; ++y)
     for (int x = 0; x < w; ++x) {
@@ -188,6 +180,7 @@ int main(int argc, char** argv) {
     }
     run(pv, now, rest ? 6.0 : 0.7);  // (at rest: the controls have gone)
     g_no_wings = pv.music_card_mode() > 0 && !pv.music_card_wings();  // (the wings step out, as in the mini player)
+    g_strip = pv.music_card_mode() == 3;
     std::printf("%s %dx%d s=%.1f ps=%.1f frame=%d f=%.3f ox=%.0f oy=%.0f\n", win.name, cw, ch, s, ps, (int)fr, v.f, v.ox, v.oy);
     const Rgb room{150, 152, 168};
     const Rgb bgc = tint ? music_backdrop(room, 1.0) : Rgb{0, 0, 0};

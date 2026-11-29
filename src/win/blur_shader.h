@@ -393,16 +393,23 @@ vec4 hook() {
 // the graphics card, instead of a full-size picture made 60 times a second by the processor. The
 // eight colours of the cover's border (lit_p*, from the left, clockwise) face their own side; the
 // glow is strongest at the cover's edge and fades into the room. The cover keeps its picture.
-vec3 bg_p(int i) {
-    if (i == 0) return vec3(lit_p0r, lit_p0g, lit_p0b);
-    if (i == 1) return vec3(lit_p1r, lit_p1g, lit_p1b);
-    if (i == 2) return vec3(lit_p2r, lit_p2g, lit_p2b);
-    if (i == 3) return vec3(lit_p3r, lit_p3g, lit_p3b);
-    if (i == 4) return vec3(lit_p4r, lit_p4g, lit_p4b);
-    if (i == 5) return vec3(lit_p5r, lit_p5g, lit_p5b);
-    if (i == 6) return vec3(lit_p6r, lit_p6g, lit_p6b);
-    return vec3(lit_p7r, lit_p7g, lit_p7b);
+// The cover's eight colours, read once per pixel (pal_load) and then by number: an eight-way
+// branch on every read, inlined a dozen times, made Microsoft's shader compiler (D3DCompile,
+// which every Windows draws these with) take 450 and 780 ms on the dots' and the light show's
+// passes, the picture standing still meanwhile; read by number, 142 and 200 ms, the same light
+// (the author's PC, 27/11).
+vec3 CUE_PAL[8];
+void pal_load() {
+    CUE_PAL[0] = vec3(lit_p0r, lit_p0g, lit_p0b);
+    CUE_PAL[1] = vec3(lit_p1r, lit_p1g, lit_p1b);
+    CUE_PAL[2] = vec3(lit_p2r, lit_p2g, lit_p2b);
+    CUE_PAL[3] = vec3(lit_p3r, lit_p3g, lit_p3b);
+    CUE_PAL[4] = vec3(lit_p4r, lit_p4g, lit_p4b);
+    CUE_PAL[5] = vec3(lit_p5r, lit_p5g, lit_p5b);
+    CUE_PAL[6] = vec3(lit_p6r, lit_p6g, lit_p6b);
+    CUE_PAL[7] = vec3(lit_p7r, lit_p7g, lit_p7b);
 }
+vec3 bg_p(int i) { return CUE_PAL[clamp(i, 0, 7)]; }
 // the picture with the room's light over it, at pos (the window's share)
 vec3 bg_room(vec3 o, vec2 pos, vec2 sz) {
     vec2 c = vec2(bg_x, bg_y) * sz;
@@ -425,6 +432,7 @@ vec3 bg_room(vec3 o, vec2 pos, vec2 sz) {
     return 1.0 - (1.0 - o) * (1.0 - clamp(light, 0.0, 1.0));
 }
 vec4 hook() {
+    pal_load();
     vec4 o = HOOKED_tex(HOOKED_pos);
     return vec4(bg_room(o.rgb, HOOKED_pos, HOOKED_size), o.a);
 }
@@ -440,16 +448,23 @@ vec4 hook() {
 // 11, 528 tall, for a 520 cover), or the spectrum alone (768 x 320 of bars, rows of 16, above its
 // reflection). The cover,
 // the words (drawn later, by the OSD) and the dim cells of silence stay dark.
-vec3 bg_p(int i) {
-    if (i == 0) return vec3(lit_p0r, lit_p0g, lit_p0b);
-    if (i == 1) return vec3(lit_p1r, lit_p1g, lit_p1b);
-    if (i == 2) return vec3(lit_p2r, lit_p2g, lit_p2b);
-    if (i == 3) return vec3(lit_p3r, lit_p3g, lit_p3b);
-    if (i == 4) return vec3(lit_p4r, lit_p4g, lit_p4b);
-    if (i == 5) return vec3(lit_p5r, lit_p5g, lit_p5b);
-    if (i == 6) return vec3(lit_p6r, lit_p6g, lit_p6b);
-    return vec3(lit_p7r, lit_p7g, lit_p7b);
+// The cover's eight colours, read once per pixel (pal_load) and then by number: an eight-way
+// branch on every read, inlined a dozen times, made Microsoft's shader compiler (D3DCompile,
+// which every Windows draws these with) take 450 and 780 ms on the dots' and the light show's
+// passes, the picture standing still meanwhile; read by number, 142 and 200 ms, the same light
+// (the author's PC, 27/11).
+vec3 CUE_PAL[8];
+void pal_load() {
+    CUE_PAL[0] = vec3(lit_p0r, lit_p0g, lit_p0b);
+    CUE_PAL[1] = vec3(lit_p1r, lit_p1g, lit_p1b);
+    CUE_PAL[2] = vec3(lit_p2r, lit_p2g, lit_p2b);
+    CUE_PAL[3] = vec3(lit_p3r, lit_p3g, lit_p3b);
+    CUE_PAL[4] = vec3(lit_p4r, lit_p4g, lit_p4b);
+    CUE_PAL[5] = vec3(lit_p5r, lit_p5g, lit_p5b);
+    CUE_PAL[6] = vec3(lit_p6r, lit_p6g, lit_p6b);
+    CUE_PAL[7] = vec3(lit_p7r, lit_p7g, lit_p7b);
 }
+vec3 bg_p(int i) { return CUE_PAL[clamp(i, 0, 7)]; }
 // the picture with the room's light over it, at pos (the window's share)
 vec3 bg_room(vec3 o, vec2 pos, vec2 sz) {
     vec2 c = vec2(bg_x, bg_y) * sz;
@@ -477,6 +492,7 @@ vec3 room(vec2 pos) {
     return bg_on > 0.0 ? bg_room(o, pos, HOOKED_size) : o;
 }
 vec4 hook() {
+    pal_load();
     vec2 sz = HOOKED_size;
     vec2 c = vec2(lit_x, lit_y) * sz;
     float h = lit_hw * sz.x;
@@ -562,16 +578,23 @@ vec4 hook() {
 // colours (lit_p*: eight around it, from the left, clockwise), turned round it (lit_t). The
 // spectrum's dots take the colour of the cover beside them, or, alone, of the light where they
 // stand. Lights add to the picture (screen); the cover stays as is.
-vec3 bg_p(int i) {
-    if (i == 0) return vec3(lit_p0r, lit_p0g, lit_p0b);
-    if (i == 1) return vec3(lit_p1r, lit_p1g, lit_p1b);
-    if (i == 2) return vec3(lit_p2r, lit_p2g, lit_p2b);
-    if (i == 3) return vec3(lit_p3r, lit_p3g, lit_p3b);
-    if (i == 4) return vec3(lit_p4r, lit_p4g, lit_p4b);
-    if (i == 5) return vec3(lit_p5r, lit_p5g, lit_p5b);
-    if (i == 6) return vec3(lit_p6r, lit_p6g, lit_p6b);
-    return vec3(lit_p7r, lit_p7g, lit_p7b);
+// The cover's eight colours, read once per pixel (pal_load) and then by number: an eight-way
+// branch on every read, inlined a dozen times, made Microsoft's shader compiler (D3DCompile,
+// which every Windows draws these with) take 450 and 780 ms on the dots' and the light show's
+// passes, the picture standing still meanwhile; read by number, 142 and 200 ms, the same light
+// (the author's PC, 27/11).
+vec3 CUE_PAL[8];
+void pal_load() {
+    CUE_PAL[0] = vec3(lit_p0r, lit_p0g, lit_p0b);
+    CUE_PAL[1] = vec3(lit_p1r, lit_p1g, lit_p1b);
+    CUE_PAL[2] = vec3(lit_p2r, lit_p2g, lit_p2b);
+    CUE_PAL[3] = vec3(lit_p3r, lit_p3g, lit_p3b);
+    CUE_PAL[4] = vec3(lit_p4r, lit_p4g, lit_p4b);
+    CUE_PAL[5] = vec3(lit_p5r, lit_p5g, lit_p5b);
+    CUE_PAL[6] = vec3(lit_p6r, lit_p6g, lit_p6b);
+    CUE_PAL[7] = vec3(lit_p7r, lit_p7g, lit_p7b);
 }
+vec3 bg_p(int i) { return CUE_PAL[clamp(i, 0, 7)]; }
 // the picture with the room's light over it, at pos (the window's share)
 vec3 bg_room(vec3 o, vec2 pos, vec2 sz) {
     vec2 c = vec2(bg_x, bg_y) * sz;
@@ -598,16 +621,7 @@ vec3 room(vec2 pos) {
     vec3 o = HOOKED_tex(pos).rgb;
     return bg_on > 0.0 ? bg_room(o, pos, HOOKED_size) : o;
 }
-vec3 lit_p(int i) {
-    if (i == 0) return vec3(lit_p0r, lit_p0g, lit_p0b);
-    if (i == 1) return vec3(lit_p1r, lit_p1g, lit_p1b);
-    if (i == 2) return vec3(lit_p2r, lit_p2g, lit_p2b);
-    if (i == 3) return vec3(lit_p3r, lit_p3g, lit_p3b);
-    if (i == 4) return vec3(lit_p4r, lit_p4g, lit_p4b);
-    if (i == 5) return vec3(lit_p5r, lit_p5g, lit_p5b);
-    if (i == 6) return vec3(lit_p6r, lit_p6g, lit_p6b);
-    return vec3(lit_p7r, lit_p7g, lit_p7b);
-}
+vec3 lit_p(int i) { return CUE_PAL[clamp(i, 0, 7)]; }
 vec3 lit_tone(vec3 col) {
     float mx = max(col.r, max(col.g, col.b));
     return mx > 0.03 ? col / mx * (0.55 + 0.45 * mx) : vec3(lit_r, lit_g, lit_b);
@@ -625,6 +639,7 @@ float lit_pool(vec2 uv, vec2 corner, float asp, float reach, float kick) {
     return exp(-dot(v, v) / (reach * reach)) * (0.05 + 0.03 * lit_e + 0.025 * kick) * (1.0 + 0.35 * lit_br);
 }
 vec4 hook() {
+    pal_load();
     vec4 o = HOOKED_tex(HOOKED_pos);
     o.rgb = room(HOOKED_pos);
     vec2 sz = HOOKED_size;

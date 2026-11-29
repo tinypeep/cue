@@ -6,6 +6,7 @@
 #pragma once
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -35,12 +36,18 @@ class Ambient {
   // going out (gathering back into the window): the poll keeps its full pace until it is gone, even
   // minimized (at 4 a second the last of it stayed where the window had been)
   bool leaving() const { return reveal_.phase == AmbientReveal::Out; }
+  // going out: the seconds left before it is dark (0 when it is not going out)
+  double out_left() const { return reveal_.phase == AmbientReveal::Out ? std::max(0.0, reveal_.len - reveal_.t) : 0.0; }
   // coming or going (the poll asks Windows for a fine clock meanwhile: 30 steps a second, not ~21)
   bool revealing() const { return reveal_.phase == AmbientReveal::In || reveal_.phase == AmbientReveal::Out; }
   // put out in this very instant, keeping its shape (minimizing: see Ambient::follow)
   void vanish();
   // the next exit's length, when it is not the usual one (the picture going dark into full screen)
   void exit_in(double s) { next_out_ = s; }
+  // (28/11) Cue closing: the whole light fades with the window, from its first frame, by its opacity
+  // alone (no repaint). Gathering back into the window, its edge held a third of the time, and every
+  // step painted the halo anew: on the author's 4K screen it stood lit ~0.1 s while the window faded
+  void exit_with_window(double s) { next_out_ = s; next_out_flat_ = true; }
   // reduce motion: the light comes and goes by its opacity alone
   void set_motion(bool on) { motion_ = on; }
 
@@ -65,6 +72,7 @@ class Ambient {
   AmbientReveal reveal_;  // in and out (see ambient_reveal.h)
   bool motion_ = true;
   double next_out_ = -1;
+  bool next_out_flat_ = false;
   uint8_t remap_[256]{}, painted_remap_[256]{};  // falloff level -> level shown (only while it comes or goes)
   bool remap_on_ = false, painted_remap_on_ = false;
   // What a paint of this halo costs here (ms, smoothed; the pixel loop and UpdateLayeredWindow). The
@@ -72,6 +80,7 @@ class Ambient {
   // 15 a second; from kOpacityOnly on (a weak PC with a big window, software drawing), the light comes
   // and goes by its opacity alone, which paints nothing more than before.
   static constexpr double kHalfRateMs = 6.0, kOpacityOnlyMs = 14.0;
+  static constexpr double kCheapMs = 3.0;  // a paint under this: small colour steps go out on the next frame (27/11)
   double paint_ms_ = 0;
   void begin_out(HWND owner);
   double strength_ = 0.15;

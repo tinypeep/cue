@@ -1,6 +1,7 @@
 // Home: the only place the character lives. Asymmetric horizontal composition,
 // character on the left (~42%), Recentes on the right.
 #pragma once
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,8 +36,11 @@ struct HomeRow {
   double thumb_at = -100;  // when the picture arrived (it fades in over the stand-in)
 };
 
-enum class HomeAct { None, OpenDialog, OpenFolder, OpenRecent, ClearRecents, Covers, EggSeen, WinMin, WinMax, WinClose, WinPin, Update, SkipUpdate,
-                     Language, Remote, News, NewsClose, Survey, SurveyClose, Settings };  // Language: index -1 automatic, else i18n::Lang
+enum class HomeAct { None, OpenDialog, OpenFolder, OpenRecent, ClearRecents, UndoErase, EggSeen, WinMin, WinMax, WinClose, WinPin, Update, SkipUpdate,
+                     Language, Remote, News, NewsClose, Survey, SurveyClose, Settings,
+                     ShowRecents,   // ShowRecents: index 1 on, 0 off (the menu stays open)
+                     ShowFolder,    // (1.4.2) ShowFolder: -1 choose a folder (Windows' picker), 1 show it, 0 the recents
+                     ForgetFolder };  // (1.4.2) the folder's ×: the folder is let go (the menu stays open)  // Language: index -1 automatic, else i18n::Lang
 struct HomeAction { HomeAct a = HomeAct::None; int index = -1; };
 
 struct HomeView {
@@ -56,6 +60,21 @@ struct HomeView {
   // the recent files with their pictures and the one to continue apart (true), or a plain list of
   // words, newest first, as many as fit (the ··· menu's "mostrar imagens"; the App keeps it)
   bool covers = true;  // the platform has the phone remote (the ports do not yet)
+  // (1.4.2) the ··· menu's "mostrar na tela inicial" (the App keeps it): off, no list; "recentes" stays,
+  // quiet, with "abra um arquivo" and "configurações" under it instead of under the eyes
+  bool show_recents = true;
+  // (1.4.2, "mostrar uma pasta") a folder of the person's own in place of the recents (the App
+  // keeps it and reads it): its name is the list's title and its files the entries, newest first
+  std::string folder_name;   // the folder chosen ("" none yet): the menu says "mostrar <name>", with its switch
+  bool folder_on = false;    // shown (its switch on)
+  enum class Folder { List, Reading, Missing, Empty };
+  Folder folder_state = Folder::List;  // Missing: its name quiet, "a pasta não está aqui"
+  bool folder_cont = false;  // rows[0] is the recents' entry to continue, apart above the folder
+  bool has_recents = false;  // the recents have entries ("apagar histórico", shown on the home or not)
+  bool has_list() const { return show_recents || folder_on; }  // a list in the column (else the two lines take it)
+  bool erased() const { return erased_; }  // (for tests) "histórico apagado · desfazer" in the menu
+  bool menu_open() const { return menu_; }
+  Rect menu_rect() const { return r_menu_; }  // (for previews and tests)
   // the survey's invitation: a small card in the bottom-right corner (the app decides when; the
   // card shows only where it covers nothing, and goes for good once answered or declined)
   bool survey = false;
@@ -83,11 +102,12 @@ struct HomeView {
   // once it is done, then "Recent" glides to its new place and the empty line fades in.
   // scratch: a full-window canvas to draw the list's last look in (the app's back buffer: no
   // 33 MB allocation at 4K at the moment of the click); null: one of its own
-  void clear_animated(double now, Canvas* scratch = nullptr);
+  void clear_animated(double now, Canvas* scratch = nullptr, bool keep_menu = false);
   bool clearing() const { return !ghosts_.empty(); }
   // "mostrar imagens" switched: call just before the new look is set (covers, set_rows). The
   // list as it is now is kept to fade out while the new one comes in. scratch: as clear_animated
-  void swap_animated(double now, Canvas* scratch = nullptr);
+  // keep_menu: the ··· menu stays open (the switch turned in it: "mostrar na tela inicial")
+  void swap_animated(double now, Canvas* scratch = nullptr, bool keep_menu = false);
   // the pointer (or the keyboard) is on an entry: the person may be about to open it
   bool list_hot() const { return active() >= 0 && active() < (int)rows.size(); }
   // the pictures' size in px of art (0 x 0: the list goes without them, a narrow window)
@@ -124,13 +144,33 @@ struct HomeView {
   Rect settings_rect() const { return r_settings_; }  // the line itself (its click)
   // where the Settings panel rises from: the line, as wide as the two lines together (beside them
   // in a short window, it clears "open a file" too)
-  Rect settings_anchor() const { Rect r = r_settings_; const int x1 = std::max(r.r(), r_open_.r()); r.x = std::min(r.x, r_open_.x); r.w = x1 - r.x; return r; }
+  Rect settings_anchor() const {
+    // the two lines, "abra um arquivo" and "configurações" (beside: the panel's middle on theirs)
+    Rect r = r_settings_; const int x1 = std::max(r.r(), r_open_.r()); r.x = std::min(r.x, r_open_.x); r.w = x1 - r.x;
+    if (!has_list()) { const int y0 = std::min(r_settings_.y, r_open_.y); r.h = std::max(r_settings_.b(), r_open_.b()) - y0; r.y = y0; }
+    return r;
+  }
+  // (25/11, Biel) "mostrar na tela inicial" off: "configurações" sits in the list's column, and the
+  // panel opens beside it (to its right) instead of rising from it
+  bool settings_beside() const { return !has_list(); }
+  // (1.4.2, Biel 26/11) with the list: the column of the eyes and the two lines, which Settings
+  // opens beside (over the list, dimmed under it; see cover_list); none without the list
+  Rect settings_column() const {
+    if (!has_list()) return {};
+    const Rect f = face.bounds();
+    const int x0 = std::min({f.x, r_open_.x, r_settings_.x}), x1 = std::max({f.r(), r_open_.r(), r_settings_.r()});
+    const int y0 = std::min({f.y, r_open_.y, r_settings_.y}), y1 = std::max({f.b(), r_open_.b(), r_settings_.b()});
+    return {x0, y0, x1 - x0, y1 - y0};
+  }
   bool settings_lit = false;  // the panel it opened is showing: the line stays lit
   // (1.4.1) the Settings panel over the list (a short or narrow window: beside the line, or wide
   // with its picture beside it): the list steps out while it is there, instead of showing in
   // pieces round the panel (a title cut under it, the end of a name beside it), and comes back
   // when the panel leaves it or closes
+  // (1.4.2, Biel 26/11) now dimmed, not gone: it stays in its place under Settings, faint, while
+  // Settings is open beside the column
   void cover_list(bool on);
+  static constexpr double kListDim = 0.62;  // how much of the list the dimming takes
   Rect list_area() const { return list_reach(); }  // the list's titles and entries (the panel's test)
   // opening a video: the home bows out (swallow = a dropped file gets eaten first)
   void leave(double now, bool swallow);
@@ -157,15 +197,29 @@ struct HomeView {
  private:
   Fade list_cover_{0, 0, 0.12, 0.16};
   Rect list_reach() const;  // the list's titles and entries, as the list's fade-in covers them
-  // the ··· menu next to Recentes: "idioma ›", "controle remoto" and "limpar recentes"; language opens automatic plus the supported catalogs
+  // the ··· menu next to Recentes: "idioma ›", "controle remoto", "mostrar na tela inicial" and "apagar histórico"; language opens automatic plus the supported catalogs
   enum : int { kOpen = 100, kDots = 101, kMenuClear = 102, kUpdate = 103, kUpdateSkip = 104, kMenuLang = 105,
                kLangOpt = 106 /* ..114: automatic, then eight languages */, kMenuPad = 115, kMenuRemote = 116, kNews = 117,
-               kNewsClose = 118, kMenuFolder=119, kSurveyGo = 120, kSurveyNo = 121, kSurveyPad = 122, kMenuCovers = 123, kSettings = 124, kHitIds = 25 };
+               kNewsClose = 118, kMenuFolder=119, kSurveyGo = 120, kSurveyNo = 121, kSurveyPad = 122, kSettings = 124, kMenuKeep = 125,
+               kMenuSrcRecents = 126, kMenuSrcFolder = 127, kMenuForget = 128, kHitIds = 29 };
   int hover_ = -1, focus_ = -1;
   bool kb_ = false, menu_ = false, menu_lang_ = false, drag_ = false;
   std::vector<int> menu_ids_;
   std::vector<Rect> r_menu_items_;
   void layout_menu();
+  // "apagar histórico" just used in this menu: its line says so and offers "desfazer" (App keeps
+  // what was erased until the menu closes)
+  bool erased_ = false;
+  Rect r_undo_;  // "desfazer" at the end of that line (lit with the line)
+  // "recentes" as a choice of the column only while shown: turned off, its line closes up
+  Fade src_rec_{1, 1, 0.16, 0.16};
+  // the switch turned with the menu open: its line stays under the pointer, the menu's top moves
+  // (the column changes height under it). Let go when the menu closes
+  bool pin_ = false;
+  int pin_y_ = 0;  // the switch line's top (px)
+  HomeAction toggle_show();
+  HomeAction erase_or_undo();
+  Rect r_forget_;  // the folder's × in the menu (its line's right end)
   std::string menu_label(int id) const;
   void open_menu(bool lang);
   int mx_ = -1, my_ = -1;

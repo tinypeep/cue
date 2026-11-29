@@ -318,7 +318,7 @@ int main() {
     // the flight in three steps: pixels where it is, the size changed out of sight, then landing
     assert(app.find("if (!start_mini_fx(true)) mini_switch(true);") != std::string::npos);
     assert(app.find("if (!animate || !start_mini_fx(false)) { end_mini_fx(); mini_switch(false); }") != std::string::npos);
-    assert(app.find("    set_cloak(true);\n    mini_fx_.cloaked = true;\n    geom_.on = false;\n    mini_switch(mini_fx_.entering);") != std::string::npos);
+    assert(app.find("    set_cloak(true);\n    geom_.on = false;\n    mini_switch(mini_fx_.entering);") != std::string::npos);
     assert(app.find("SetWindowPos(hwnd_, nullptr, cx - w / 2, cy - h / 2, w, h") != std::string::npos);
     assert(app.find("SetWindowPlacement(hwnd_, &mini_restore_);  // its old place and size") != std::string::npos);
     // ...out of sight (cloaked) while it changes size: the last big frame never shows squeezed
@@ -329,7 +329,7 @@ int main() {
     // every interface size (see card_size_test: its pixels step down at the large sizes)
     assert(app.find("(audio_only_ ? (smallest ? 440 : 640) : (smallest ? 480 : 800)) * k") != std::string::npos);
     assert(app.find("if (mini_player_) return mini_scale(dpi_, cw, ch, choice, audio_only_);") != std::string::npos);
-    assert(app.find("if (mini_player_) return s_;") != std::string::npos);
+    assert(app.find("if (mini_player_) return base;") != std::string::npos);  // (1.4.2: play_scale_from, the interface scale it is given)
     // a new interface scale is laid out like a new size, music's framing too (the words gone
     // under a compact bar after "maior" to "média")
     assert(app.find("void App::set_ui_scale(int v)") < app.find("  rescale();  // (the same base scale too"));
@@ -364,10 +364,12 @@ int main() {
     assert(sa.str().find("if (defer_geometry) { reveal_.cut(); hide();") != std::string::npos);
     // the ambient light turned off and on again over a paused film: painted (shown) at once, not
     // left hidden until the next frame changes its colours
-    // (17/11: a small change waits a tick or two; anything larger at the 30 Hz pace; the light coming
-    // or going, the same rule for its levels)
+    // (17/11: a small change waits a tick or two; anything larger at the 30 Hz pace. 27/11: the light
+    // coming or going, on every frame it is stepped on, up to 60 a second)
     assert(sa.str().find("int ticks = colors_dirty_ ? ticks_for_change() : 4;") != std::string::npos);
-    assert(sa.str().find("if ((ticks < 4 && since_paint_ >= ticks / 30.0 - 0.002) || last_a_ < 0) paint(owner);") != std::string::npos);
+    assert(sa.str().find("if ((ticks < 4 && since_paint_ >= ticks / 30.0 - 0.002) || reveal_due || last_a_ < 0) paint(owner);") != std::string::npos);
+    assert(sa.str().find("if (d > 0) reveal_due = since_paint_ >= (paint_ms_ < kHalfRateMs ? 1 / 60.0 : 1 / 30.0) - 0.002;") != std::string::npos);
+    assert(app.find("else if (ambient_.revealing() && t - atmo_t_ >= 1 / 60.0 - 0.002) {") != std::string::npos);
     // Shift read with every move of the pointer, and while the bar is held still
     assert(app.find("play_.set_shift(GetKeyState(VK_SHIFT) < 0);") != std::string::npos);
     assert(app.find("if (play_.dock_dragging() && play_.set_shift(GetKeyState(VK_SHIFT) < 0)) ensure_anim();") != std::string::npos);

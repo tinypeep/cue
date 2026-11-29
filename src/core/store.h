@@ -30,6 +30,15 @@ struct SettingsStore {
   bool settings_examples = true;  // Settings shows each setting at work (a picture and a line); off: the settings alone
   bool mini_pinned = false;    // the mini player stays above other windows (the pin, chosen in it)
   bool chapters = true;  // a film's chapters: the timeline's breaks, their list and Page Up / Page Down (a choice; on by default)
+  bool sub_sync_auto = true;   // (1.4.2) the subtitle's sync: automatic (the default) or by hand
+  // (1.4.2) the automatic's safety catch (sub_sync_cache.h): films in a row whose analysis broke
+  // and the last of them (a short print of its path, not the path), both kept; and whether the
+  // automatic rests, for this run of Cue only (never read from nor written to state.json: the
+  // next Cue that opens has the automatic back; the "sub_sync_paused" of the 1.4.2 test builds,
+  // a version, is not read)
+  int sub_sync_streak = 0;
+  std::string sub_sync_last_fail;
+  bool sub_sync_resting = false;
   bool smooth_motion = false;  // films: frames blend at their changes where the screen's rate does not match (a choice)
   bool loop = false;           // repeat the file (the dock's repeat button)
   bool loop_all = false;       // repeat the queue: after its last item, the first again
@@ -37,6 +46,15 @@ struct SettingsStore {
   bool ambient = true;      // ambient light behind the window
   double ambient_strength = 0.15;  // 0.05..1: starts soft, the person turns it up
   bool resume = true;        // continue where a file was left
+  // (1.4.2) "mostrar na tela inicial": only whether the home shows the list. Cue keeps everything
+  // in any case (where each file was left, its tracks, its subtitle timing, the pictures): hiding
+  // the list costs nothing (Biel, 25/11). "apagar histórico" is the way to forget
+  bool show_recents = true;
+  // (1.4.2, "mostrar uma pasta") a folder of the person's own on the home, in place of the recents:
+  // the one chosen ("" none) and whether it is shown (its switch in the ··· menu; off, the recents
+  // come back and the folder stays chosen). Written only once one is chosen
+  std::string home_folder;
+  bool home_folder_on = false;
   std::string slang, alang;  // last subtitle / audio language picked by hand
   bool onboarded = false;     // the first-run welcome was seen (or skipped)
   std::string news_seen;      // the last version whose "saiu do forno" was shown ("" before 1.1)
@@ -89,6 +107,17 @@ struct SettingsStore {
   // ── media ──────────────────────────────────────────────────────
   std::vector<RecentItem> recents;  // newest first
   static constexpr size_t kMaxRecents = 24;  // kept on disk; home shows 6
+  // subtitle timings kept without a file's name, matched by the subtitle's print (sub_sync_cache.h):
+  // a subtitle file's track as "file:" alone, one of a film's own tracks as "id:<n>:<lang>" with
+  // the film's print. Filled when the history is erased (and by 1.4.2's first builds); looked into
+  // in any case. Newest first
+  std::vector<TrackSync> syncs_kept;
+  static constexpr size_t kKeptSyncs = 64;
+  // a file's timings into syncs_kept (those that can be matched again: with a print)
+  void fold_syncs(const RecentItem& r, int64_t now);
+  // a timing found for the same subtitle elsewhere: another recent file (moved, renamed), the list
+  // set aside, or syncs_kept. `key` the track as the open file names it; null when none
+  const TrackSync* sync_like(const std::string& print, const std::string& key, const RecentItem* except) const;
 
   // what load() found: "ok", "missing", "migrated", "recovered" (from backup), "reset" (corrupt),
   // "unreadable" (the file is there but could not be read: never overwrite it)
@@ -106,7 +135,8 @@ struct SettingsStore {
   RecentItem* find(const std::string& media_path);
   RecentItem& touch(const std::string& media_path, double dur, int64_t now);
   bool set_position(const std::string& media_path, double pos, double dur); // false when unchanged
-  void clear_recents() { recents.clear(); }
+  // "apagar histórico": every file forgotten; their subtitle timings stay, without any name
+  void clear_recents(int64_t now);
   // Where to resume, or -1. Skips the very start and the very end, and anything under 10 minutes
   // (kShortClip): a clip, a trailer, a song starts over. Its place is still noted (the home and the
   // phone use it to tell a file watched to its end from one left halfway), never gone back to.

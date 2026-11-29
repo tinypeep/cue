@@ -57,6 +57,8 @@ void Ambient::free_surfaces() {
 void Ambient::destroy() {
   free_surfaces();
   for (auto& s : st_) { if (s.wnd) DestroyWindow(s.wnd); s.wnd = nullptr; }
+  want_ = false;
+  reveal_.cut();  // (no windows, nothing lit: never "active" any more)
 }
 
 void Ambient::hide() {
@@ -384,7 +386,10 @@ int Ambient::ticks_for_change() const {
     dl = std::max(dl, std::fabs(light_[k] - painted_light_[k]) * 255);
   }
   if (d <= 1 && dl <= 1.5) return 3;
-  if (d <= 3 && dl <= 3.5) return 2;
+  // (27/11: steps of 2 or 3 levels went out every other frame, and the start and end of a change are
+  // made of them, so they looked stuck: now on the next frame where a paint is cheap, kCheapMs; ~22
+  // paints a second in a moving shot, where they were ~14)
+  if (d <= 3 && dl <= 3.5) return paint_ms_ < kCheapMs ? 1 : 2;
   return 1;
 }
 
@@ -437,6 +442,7 @@ BYTE Ambient::blend() const { return (BYTE)std::lround(std::clamp(reveal_.opacit
 void Ambient::vanish() {
   reveal_.cut();
   next_out_ = -1;
+  next_out_flat_ = false;
   remap_on_ = painted_remap_on_ = false;
   last_a_ = -1;
   hide();
@@ -449,7 +455,9 @@ void Ambient::begin_out(HWND owner) {
   if (next_out_ >= 0) len = next_out_;
   else if (owner && IsIconic(owner) && !system_window_animation()) len = 0.1;
   next_out_ = -1;
-  reveal_.begin_out(len, motion_ && paint_ms_ < kOpacityOnlyMs);
+  const bool flat = next_out_flat_;
+  next_out_flat_ = false;
+  reveal_.begin_out(len, motion_ && paint_ms_ < kOpacityOnlyMs && !flat);
 }
 
 // Made ahead, hidden: the windows and the shape for this size, so the first time the halo
@@ -534,15 +542,18 @@ bool Ambient::update(HWND owner, const Rgb* zones, const double* light, bool vis
   // paused film turned the light off and on again used to keep it hidden until the next frame)
   // (a small change: painted with the next one, or after a tick or two; see painted_zone_)
   // (coming or going: the levels shown change on most ticks; like a colour, a step of one 8-bit level
-  // at most waits for the next, a step of up to three for one more tick; larger, on every tick)
+  // at most waits for the next, larger ones on every tick)
   int ticks = colors_dirty_ ? ticks_for_change() : 4;
+  bool reveal_due = false;
   if (remap_on_ != painted_remap_on_) ticks = 1;
   else if (remap_on_) {
     int d = 0;
     for (int m = 0; m < 256; ++m) d = std::max(d, std::abs((int)remap_[m] - (int)painted_remap_[m]));
-    if (d > 0) ticks = std::min(ticks, d <= 1 ? 3 : d <= 3 || paint_ms_ >= kHalfRateMs ? 2 : 1);
+    // (27/11: coming or going, on every frame it is stepped on, up to 60 a second, see App::frame; it went
+    // out 10 to 15 times a second and looked low-fps. 30 a second where a paint costs kHalfRateMs or more)
+    if (d > 0) reveal_due = since_paint_ >= (paint_ms_ < kHalfRateMs ? 1 / 60.0 : 1 / 30.0) - 0.002;
   }
-  if ((ticks < 4 && since_paint_ >= ticks / 30.0 - 0.002) || last_a_ < 0) paint(owner);
+  if ((ticks < 4 && since_paint_ >= ticks / 30.0 - 0.002) || reveal_due || last_a_ < 0) paint(owner);
   else if (a != last_a_) {
     // only the fade changed: no new pixels, just the strips' overall opacity
     BLENDFUNCTION bf{AC_SRC_OVER, 0, (BYTE)a, AC_SRC_ALPHA};

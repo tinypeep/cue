@@ -19,6 +19,12 @@ for src in src/core/*.cpp src/ui/*.cpp; do
   [[ $o -nt $src && $o -nt $newest ]] || g++ $F -c "$src" -o "$o" || { echo "FAILED compile $src"; exit 1; }
   objs+=("$o")
 done
+# the subtitle sync's speech detector (libfvad, C), as tools/test.sh links it
+for c in third_party/libfvad/src/*.c third_party/libfvad/src/*/*.c; do
+  o=$out/obj/fvad_$(basename "${c%.c}").o
+  [[ $o -nt $c ]] || gcc -O1 -g -fsanitize=address,undefined -Ithird_party/libfvad/include -c "$c" -o "$o" || { echo "FAILED compile $c"; exit 1; }
+  objs+=("$o")
+done
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1} UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
 bad=0
 run() {  # name, rounds/iterations, time limit

@@ -36,6 +36,7 @@ int main() {
   }
   // A snapped desktop window a little taller than wide keeps its regular scale.
   assert(portrait_scale(3.0, 1000, 1100, kDefaultUiSize) == 3.0);
+  // a 1:1 video: its bar raised to about two thirds of the width (1.4.2, Biel's "B"); 16:9 unchanged
   assert(portrait_scale(2.5, 1675, 1675, kDefaultUiSize) == 3.0 && portrait_scale(2.5, 1675, 942, kDefaultUiSize) == 2.5);
   std::printf("Portrait bar: %d vertical windows (9:16 to 5:6) at four sizes and four window scales, bar about 15%% smaller passed\n", checked);
 }

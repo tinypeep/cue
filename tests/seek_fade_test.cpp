@@ -27,5 +27,11 @@ int main() {
   assert(mid > .49 && mid < .51);
   assert(f.step(1.06).gain == 1 && f.stage == 0);
   f = {}; assert(!f.step(20).dispatch && f.step(20).gain < 0);
+  // (29/11) the fade out begins where the sound is: already silent, the command goes at once
+  f.out_from(30, 0);
+  { const auto s0 = f.step(30); assert(s0.gain == 0 && s0.dispatch && f.stage == 2); }
+  f = {}; f.out_from(30, .5);
+  { const double g = f.step(30).gain; assert(g > .49 && g < .51); }
+  f = {}; f.out_from(30, 1); assert(f.step(30).gain == 1);
   std::puts("Seek audio envelope: timer-only dispatch, one seek, gain recovery, restart, timeout and idle at 8/10/16/250 ms passed");
 }

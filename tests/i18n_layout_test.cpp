@@ -23,6 +23,7 @@
 #include "../src/ui/play.h"
 #undef private
 #include "../src/core/i18n.h"
+#include "../src/core/version.h"
 #include "../src/core/media_info.h"
 #include "../src/core/ui_scale.h"
 
@@ -182,10 +183,10 @@ static void check_welcome(int W, int H, double s) {
 static std::string no_spaces(const std::string& t) { std::string o; for (char ch : t) if (ch != ' ') o += ch; return o; }
 static void check_news(int W, int H, double s) {
   NewsView v;
-  v.version = "1.4";
+  v.version = CUE_NEWS_VERSION;
   v.set_size(W, H, s);
   const Rect win{0, 0, W, H};
-  const str::Id lines[3] = {str::news_home_line, str::news_chapters_line, str::news_light_line};
+  const str::Id lines[3] = {str::news_sync_line, str::news_folder_line, str::news_history_line};
   for (size_t i = 0; i < v.items_.size() && i < 3; ++i) {
     expect(inside(v.items_[i], win), "news item " + std::to_string(i) + " " + R(v.items_[i]));
     std::string got;

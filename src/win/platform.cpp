@@ -11,6 +11,7 @@
 #include "../core/build_identity.h"
 #include "../core/i18n.h"
 #include "../core/remote_proto.h"
+#include "../core/thumb_handler.h"
 
 std::wstring widen(const std::string& s) {
   if (s.empty()) return {};
@@ -88,6 +89,13 @@ bool migrate_data_dir() {
   return true;
 }
 
+static bool g_dialogs_recent = true;
+void dialogs_add_to_recent(bool on) { g_dialogs_recent = on; }
+static void dialog_recent(IFileOpenDialog* dlg) {
+  FILEOPENDIALOGOPTIONS o = 0;
+  if (!g_dialogs_recent && SUCCEEDED(dlg->GetOptions(&o))) dlg->SetOptions(o | FOS_DONTADDTORECENT);
+}
+
 std::vector<std::string> open_file_dialog(HWND owner, DialogKind kind) {
   std::vector<std::string> out;
   IFileOpenDialog* dlg = nullptr;
@@ -116,6 +124,7 @@ std::vector<std::string> open_file_dialog(HWND owner, DialogKind kind) {
     FILEOPENDIALOGOPTIONS o = 0;
     if (SUCCEEDED(dlg->GetOptions(&o))) dlg->SetOptions(o | FOS_ALLOWMULTISELECT);
   }
+  dialog_recent(dlg);
   if (SUCCEEDED(dlg->Show(owner))) {
     IShellItemArray* items = nullptr;
     if (SUCCEEDED(dlg->GetResults(&items)) && items) {
@@ -146,6 +155,7 @@ std::string pick_folder_dialog(HWND owner) {
   dlg->GetOptions(&opts);
   dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
   dlg->SetTitle(widen(tr(str::remote_add_folder)).c_str());
+  dialog_recent(dlg);
   if (SUCCEEDED(dlg->Show(owner))) {
     IShellItem* item = nullptr;
     if (SUCCEEDED(dlg->GetResult(&item))) {
@@ -272,6 +282,46 @@ static const wchar_t* kAudioProg = L"Software\\Classes\\tinyoffice.Cue.audio";
 static const wchar_t* kCapabilities = L"Software\\tinyoffice\\Cue\\Capabilities";
 static const wchar_t* kMediaTypes = L"video-audio-6";  // bumped when the registration's shape changes
 
+// (1.4.2) Explorer's pictures of the files Cue opens (see core/thumb_handler.h). The handler this
+// PC names on a file extension for one kind of request, read only, "" when it names none or the
+// one named is no longer installed (its file gone: a codec pack taken out leaves keys behind)
+[[maybe_unused]] static std::string pc_thumb_handler(const wchar_t* ext, const char* kind) {
+  wchar_t v[128]{};
+  DWORD bytes = sizeof v;
+  const std::wstring key = std::wstring(ext) + L"\\ShellEx\\" + widen(kind);
+  if (RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, v, &bytes) != ERROR_SUCCESS) return {};
+  const std::string id = thumb_handler::canonical(narrow(v));
+  if (id.empty()) return {};
+  wchar_t dll[MAX_PATH * 2]{};
+  bytes = sizeof dll;
+  const std::wstring server = L"CLSID\\" + widen(id) + L"\\InprocServer32";
+  if (RegGetValueW(HKEY_CLASSES_ROOT, server.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, dll, &bytes) != ERROR_SUCCESS) return {};
+  std::wstring path = dll;
+  if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"') path = path.substr(1, path.size() - 2);
+  if (path.empty()) return {};
+  // a bare name ("shell32.dll") is Windows' to find; a full path must still be there
+  if (path.find_first_of(L"\\/") != std::wstring::npos && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return {};
+  return id;
+}
+
+// what each of Cue's three entries names, for the two kinds of request (the PC's own choice)
+struct ThumbHandlers { std::wstring video[2], audio[2], app[2]; };
+[[maybe_unused]] static ThumbHandlers wanted_thumb_handlers() {
+  ThumbHandlers h;
+  const char* kinds[2] = {thumb_handler::kProvider, thumb_handler::kExtract};
+  for (int k = 0; k < 2; ++k) {
+    std::vector<std::string> video, audio;
+    for (auto e : kVideoExts) video.push_back(pc_thumb_handler(e, kinds[k]));
+    for (auto e : kAudioExts) audio.push_back(pc_thumb_handler(e, kinds[k]));
+    std::vector<std::string> all = video;
+    all.insert(all.end(), audio.begin(), audio.end());
+    h.video[k] = widen(thumb_handler::choose(video));
+    h.audio[k] = widen(thumb_handler::choose(audio));
+    h.app[k] = widen(thumb_handler::choose(all));
+  }
+  return h;
+}
+
 bool register_open_with(std::string* err) {
 #if CUE_STORE_BUILD
   // The package manifest declares Cue's file types (windows.fileTypeAssociation). A packaged
@@ -292,21 +342,27 @@ bool register_open_with(std::string* err) {
   };
   bool ok = prog_set(kVideoProg, str::win_progid, L",0") && prog_set(kAudioProg, str::win_progid_audio, L",-2");
   // Explorer's pictures of films and album covers: Explorer asks the file type that opens a file
-  // for its thumbnail handler first. Windows' own handler for media is often registered only on
-  // the type that opened the file before (Windows Media Player's), so files handed to Cue lost
-  // their pictures on some PCs (reports of 14/11). Cue's two types name Windows' handler
-  // themselves; Cue makes no thumbnails of its own and touches no other type's registration
-  for (const wchar_t* prog : {kVideoProg, kAudioProg})
-    for (const wchar_t* kind : {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}"})
-      ok = reg_set(HKEY_CURRENT_USER, std::wstring(prog) + L"\\ShellEx\\" + kind, nullptr, L"{9DBD2C50-62AD-11D0-B806-00C04FD706EC}") && ok;
+  // for its thumbnail handler first, so Cue's two types name one (a type naming none lost the
+  // pictures on some PCs, reports of 14/11). (1.4.2, Biel 26/11) The one the PC itself names on
+  // those extensions, not always Windows' own: a PC with a better one (Icaros, from the K-Lite
+  // Codec Pack, reads H.264 at 10 bits) kept it with VLC and lost it with Cue. Windows' own only
+  // when the PC names none (core/thumb_handler.h). Cue makes no thumbnails of its own and reads
+  // the extensions' keys only, never writes them
+  const ThumbHandlers th = wanted_thumb_handlers();
+  const wchar_t* kinds[2] = {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}"};
+  for (int k = 0; k < 2; ++k) {
+    ok = reg_set(HKEY_CURRENT_USER, std::wstring(kVideoProg) + L"\\ShellEx\\" + kinds[k], nullptr, th.video[k]) && ok;
+    ok = reg_set(HKEY_CURRENT_USER, std::wstring(kAudioProg) + L"\\ShellEx\\" + kinds[k], nullptr, th.audio[k]) && ok;
+  }
   std::wstring app = L"Software\\Classes\\Applications\\Cue.exe";
   ok = ok && reg_set(HKEY_CURRENT_USER, app + L"\\shell\\open\\command", nullptr, cmd) &&
        reg_set(HKEY_CURRENT_USER, app, L"FriendlyAppName", L"Cue");
   // (1.4.1) Cue chosen through "Open with → Choose another app → Look for another app on this PC"
   // is this entry, not one of the two types above: it names Windows' handler too, or the files it
   // opens lose their pictures in Explorer (a report of 21/11)
-  for (const wchar_t* kind : {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}"})
-    ok = reg_set(HKEY_CURRENT_USER, app + L"\\ShellEx\\" + kind, nullptr, L"{9DBD2C50-62AD-11D0-B806-00C04FD706EC}") && ok;
+  // (1.4.2: the one the PC names on all of Cue's extensions, as above)
+  for (int k = 0; k < 2; ++k)
+    ok = reg_set(HKEY_CURRENT_USER, app + L"\\ShellEx\\" + kinds[k], nullptr, th.app[k]) && ok;
   // Keep an existing legacy ProgID working if Windows still uses it as a default.
   // Hide its duplicate recommendation and change only our own Player registration.
   const std::wstring legacy = L"Software\\Classes\\tinyoffice.Player.video";
@@ -379,7 +435,16 @@ void refresh_open_with() {
   DWORD len = GetModuleFileNameW(nullptr, exe, (DWORD)(sizeof exe / sizeof exe[0]));
   if (!len || len >= sizeof exe / sizeof exe[0]) return;
   const std::wstring command = L"\"" + std::wstring(exe) + L"\" \"%1\"";
-  if (read(app, L"FriendlyAppName") == L"Cue" &&
+  // (1.4.2) and the thumbnail handlers still the ones the PC names (a codec pack put in or taken
+  // out since): a few reads, written again only when one differs
+  const ThumbHandlers th = wanted_thumb_handlers();
+  bool same_handlers = true;
+  const wchar_t* kinds[2] = {L"{e357fccd-a995-4576-b01f-234630154e96}", L"{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}"};
+  for (int k = 0; k < 2; ++k) {
+    auto named = [&](const std::wstring& key) { return widen(thumb_handler::canonical(narrow(read(key + L"\\ShellEx\\" + kinds[k], nullptr)))); };
+    same_handlers = same_handlers && named(prog) == th.video[k] && named(kAudioProg) == th.audio[k] && named(app) == th.app[k];
+  }
+  if (same_handlers && read(app, L"FriendlyAppName") == L"Cue" &&
       read(prog, nullptr) == widen(tr(str::win_progid)) &&
       read(app, L"CueMediaTypes") == kMediaTypes &&
       read(L"Software\\RegisteredApplications", L"Cue") == kCapabilities &&
@@ -507,13 +572,25 @@ bool remote_path_allowed(const std::string& root, const std::string& path) {
   return pp.size() == rp.size() || rp.back() == L'\\' || pp[rp.size()] == L'\\';
 }
 
+namespace {
+std::mutex drive_kinds_mu;
+signed char drive_kinds[26];  // 0 not asked, 1 external, -1 not
+}  // namespace
+
+// (1.4.2) a drive came or went: a letter may now be another disk (an external drive unplugged and a
+// pen drive given its letter), so each is asked again the next time
+void forget_drive_kinds() {
+  std::lock_guard lock(drive_kinds_mu);
+  for (auto& k : drive_kinds) k = 0;
+}
+
 bool on_external_drive(const std::string& path) {
   const std::wstring w = widen(path);
   if (w.size() < 3 || w[1] != L':' || (w[2] != L'\\' && w[2] != L'/')) return false;
   const wchar_t letter = (wchar_t)towupper(w[0]);
   if (letter < L'A' || letter > L'Z') return false;
-  static std::mutex mu;
-  static signed char known[26];  // 0 not asked, 1 external, -1 not
+  auto& mu = drive_kinds_mu;
+  auto& known = drive_kinds;
   {
     std::lock_guard lock(mu);
     if (known[letter - L'A']) return known[letter - L'A'] > 0;

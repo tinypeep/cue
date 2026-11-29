@@ -5,6 +5,7 @@
 #include "../src/ui/news_view.h"
 #undef private
 #include "../src/core/i18n.h"
+#include "../src/core/version.h"
 #include <cassert>
 #include <cstdio>
 
@@ -20,7 +21,7 @@ int main() {
   i18n::set_language(i18n::Lang::PtBR);
   for (auto [W, H, S] : {std::tuple{1280, 720, 1.5}, std::tuple{1920, 1080, 2.0}, std::tuple{3840, 2160, 4.5}, std::tuple{800, 520, 1.0}}) {
     NewsView v;
-    v.version = "1.4";
+    v.version = CUE_NEWS_VERSION;
     v.set_size(W, H, S);
     double t = 10;
     v.open(t);
@@ -64,7 +65,7 @@ int main() {
   // a resize and a new language in the middle of the entrance
   {
     NewsView v;
-    v.version = "1.4";
+    v.version = CUE_NEWS_VERSION;
     v.set_size(1280, 720, 1.5);
     double t = 1;
     v.open(t);
@@ -81,7 +82,7 @@ int main() {
   {
     reduce_motion() = true;
     NewsView v;
-    v.version = "1.4";
+    v.version = CUE_NEWS_VERSION;
     v.set_size(1280, 720, 1.5);
     double t = 1;
     v.open(t);

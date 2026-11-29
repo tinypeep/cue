@@ -224,6 +224,12 @@ void App::remote_publish() {
     st.has_subs = !in.subs.empty();
     st.subs_on = in.sid != 0 && in.sub_visible;
     st.sub_delay = in.sub_delay;
+    // the automatic sync, as the PC's subtitle menu has it: only for a text subtitle that is on
+    if (st.subs_on && !audio_only_ && (in.kind == SubKind::Text || in.kind == SubKind::Ass)) {
+      st.sub_sync = in.sub_sync_mode;
+      st.sub_sync_phase = in.sub_sync_phase;
+      st.sub_sync_undo = sync_undo_.ok && sync_undo_.path == path_;
+    }
     st.sub_size = in.style.size;
     st.sub_pos = std::min(in.style.pos, kSubPosMax);  // (1.4.1) dragged under the picture: the slider's foot
     st.sub_pos_default = in.default_style.pos;
@@ -437,7 +443,7 @@ void App::remote_command(const remote::Command& c) {
   } else if (k == "skip") {
     double v = std::clamp(c.v, -600.0, 600.0);
     play_.remote_act(PA::SeekRel, v);
-    play_.flash((v > 0 ? "+" : "") + std::to_string((int)std::lround(v)), t);
+    if ((int)std::lround(v) != 0) play_.flash_seek((int)std::lround(v), t);  // (29/11, Biel: the keyboard's own sign at the edge, not the old "+10" in the middle)
   } else if (k == "seek" && c.has_v) {
     double v = std::clamp(c.v, 0.0, std::max(0.0, in.dur - 0.5));
     play_.remote_act(PA::SeekAbsExact, v);
@@ -445,11 +451,11 @@ void App::remote_command(const remote::Command& c) {
   } else if (k == "vol" && c.has_v) {
     double v = std::clamp(std::round(c.v), 0.0, kVolMax);
     play_.remote_act(PA::Volume, v);
-    play_.flash(std::to_string((int)v) + "%", t);
+    play_.flash_volume(v, t);  // (the keyboard's meter at the right edge, 29/11)
   } else if (k == "what") {
     // "what did they say?": ten seconds back, with subtitles until we are past that line again
     play_.remote_act(PA::SeekRel, -10);
-    play_.flash("-10", t);
+    play_.flash_seek(-10, t);
     bool showing = in.sid != 0 && in.sub_visible;
     if (!in.subs.empty() && !showing && what_until_ < 0) {
       what_until_ = in.time;
@@ -465,6 +471,11 @@ void App::remote_command(const remote::Command& c) {
   } else if (k == "subdelay" && c.has_v) {
     double v = std::clamp(std::round(c.v * 10) / 10, -30.0, 30.0);
     if (std::fabs(v - in.sub_delay) > 0.001) play_.remote_act(PA::SubDelay, v - in.sub_delay);
+  } else if (k == "subsync" && c.has_v) {
+    // the phone's switch: the same as the PC's (on: it listens now; off: the delay by hand)
+    if ((c.v > 0.5 ? 1 : 0) != in.sub_sync_mode) play_.remote_act(PA::SubSyncMode, c.v > 0.5 ? 1 : 0);
+  } else if (k == "subsyncundo") {
+    play_.remote_act(PA::SubSyncUndo);
   } else if (k == "subsize" && c.has_v) {
     in.style.size = std::clamp((int)std::lround(c.v), 28, 72);
     play_.remote_act(PA::Style);

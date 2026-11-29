@@ -296,6 +296,40 @@ inline MusicVisible music_visible(const MusicScene& S, const MusicView& v, int w
   double x1 = std::min((double)w, v.ox + S.W * v.f), y1 = std::min((double)h, v.oy + S.H * v.f);
   return {x0, y0, std::max(0.0, x1 - x0), std::max(0.0, y1 - y0)};
 }
+// The spectrum-alone look's picture (audio_spectrum_tail): its bars and their reflection, in scene
+// px, centred on the cover's middle; wider than the cover (768 for a 520 cover)
+constexpr int kMusicSpectrumW = 768, kMusicSpectrumH = 400;
+// The edge pass (blur_shader.h, edge_l/r/t/b): where the picture stops short of the window, the
+// widths (shares of the shown picture) over which it eases into the window's own colour, never
+// over the cover or the wings. strip: the strip's composition (no wings; its picture ends a cover
+// or so right of the thumbnail, in the middle of the window): the light eases out over all the
+// room from the cover (or, without one, the spectrum standing in its place) to the picture's edge,
+// so it dissolves into the window's colour instead of ending on a straight line (28/11)
+inline void music_edge_fade(const MusicScene& S, const MusicView& v, const MusicVisible& vis, int cw, int ch, bool strip,
+                            bool spectrum, double e[4]) {
+  e[0] = e[1] = e[2] = e[3] = 0;
+  if (vis.w < 1 || vis.h < 1) return;
+  double x0, x1, y0, y1;
+  if (strip) {
+    const double mx = S.x + S.side / 2.0, my = S.y + S.side / 2.0;
+    const double hw = spectrum ? std::max(S.side, kMusicSpectrumW) / 2.0 : S.side / 2.0;
+    const double hh = spectrum ? std::max(S.side, kMusicSpectrumH) / 2.0 : S.side / 2.0;
+    x0 = v.ox + (mx - hw) * v.f; x1 = v.ox + (mx + hw) * v.f;
+    y0 = v.oy + (my - hh) * v.f; y1 = v.oy + (my + hh) * v.f;
+  } else {
+    x0 = v.ox + S.left_x() * v.f; x1 = v.ox + (S.right_x() + S.wing_w) * v.f;
+    y0 = v.oy + std::min(S.y, S.wing_y()) * v.f; y1 = v.oy + std::max(S.y + S.side, S.wing_y() + S.wing_h) * v.f;
+  }
+  const double base = 0.24 * std::min(vis.w, vis.h);
+  auto width = [&](bool bar, double gap, double size) {
+    if (!bar) return 0.0;
+    return std::clamp(strip ? gap : std::min(base, gap * 0.85), 0.0, size) / size;
+  };
+  e[0] = width(vis.x > 0.5, x0 - vis.x, vis.w);
+  e[1] = width(vis.x + vis.w < cw - 0.5, vis.x + vis.w - x1, vis.w);
+  e[2] = width(vis.y > 0.5, y0 - vis.y, vis.h);
+  e[3] = width(vis.y + vis.h < ch - 0.5, vis.y + vis.h - y1, vis.h);
+}
 
 // The cover the engine found for this file (embedded, or a cover.jpg beside it), if any.
 inline int64_t audio_cover_track(const std::vector<Track>& tracks) {
@@ -392,7 +426,7 @@ inline std::string audio_cover_tail(int64_t cover, const MusicScene& S = MusicSc
 // interface. Everything after showfreqs works on a 48x20 picture, then on 384x200 cells.
 inline std::string audio_spectrum_tail(const MusicScene& S = MusicScene{}, int fps = 60) {
   auto n = [](int v) { return std::to_string(v); };
-  const int w = 768, h = 400;  // the 384x200 cells doubled: whole pixels
+  const int w = kMusicSpectrumW, h = kMusicSpectrumH;  // the 384x200 cells doubled: whole pixels
   int x = S.x + S.side / 2 - w / 2, y = S.y + S.side / 2 - h / 2;
   return "[cue_wave]aresample=24000,volume=3," + music_freqs(fps) +
          // the analyser needs two frames after a flush; keep the previous image until then

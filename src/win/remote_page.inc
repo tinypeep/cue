@@ -48,6 +48,10 @@ button:focus-visible{outline:2px solid var(--px);outline-offset:3px}
 #scrubC{left:8px;right:8px;top:8px;height:20px;text-align:center;color:var(--dim);font-size:16px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #scrub.peeking #scrubC{left:0;right:0;top:0;height:28px;line-height:28px;padding:0 8px;background:#000c;color:var(--fg)}
 .row.edit{background:var(--press);color:var(--fg)}
+/* the automatic sync (1.4.2): listening, a light runs through the word, in steps like the PC's; just set, the new delay in the accent */
+.row .listen{color:transparent;background:linear-gradient(90deg,var(--dim) 0 35%,var(--fg) 45% 55%,var(--dim) 65% 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;animation:listen 1.6s steps(16) infinite}
+@keyframes listen{from{background-position:100% 0}to{background-position:0 0}}
+.row .done{color:var(--px)}
 .adj{width:var(--hit,44px);height:var(--hit,44px);background:var(--sheet);border:2px solid var(--edge);border-radius:2px;color:var(--fg)}
 .adj:active{background:var(--press)}
 .card{position:absolute;box-sizing:border-box;background:var(--sheet);border:2px solid var(--edge);border-radius:2px;text-align:left;padding:8px 12px;display:flex;flex-direction:column;gap:2px}
@@ -129,18 +133,18 @@ button:focus-visible{outline:2px solid var(--px);outline-offset:3px}
 #grid::-webkit-scrollbar{display:none}
 #queueSheet .icon,#bQueue{min-width:var(--hit,44px);min-height:var(--hit,44px)}
 #queueItems button{min-height:var(--hit,44px)}
-@media (prefers-reduced-motion: reduce){.dot,#rowHi,#glow,#face,.wbtn,.center,.icon,.tile,.ftile,.row,.card,.key,.crumb{transition:none!important}.tile.sel,.ftile.sel,.boing{animation:none}.zz,.bp,.cf{animation:none;display:none}.cell,.thumb img,#peekImg{transition:none}.rise,.popin,.slideup,.flash,#linked .eyes,#linked.out{animation:none}}
+@media (prefers-reduced-motion: reduce){.row .listen{animation:none;background:none;color:var(--fg)}.dot,#rowHi,#glow,#face,.wbtn,.center,.icon,.tile,.ftile,.row,.card,.key,.crumb{transition:none!important}.tile.sel,.ftile.sel,.boing{animation:none}.zz,.bp,.cf{animation:none;display:none}.cell,.thumb img,#peekImg{transition:none}.rise,.popin,.slideup,.flash,#linked .eyes,#linked.out{animation:none}}
 .sheet-lock{overflow-y:hidden!important}
 /* sheets crossfade with the remote underneath: it fades out as a sheet arrives, and back in as it leaves */
-#wheel,#stage,#info{transition:opacity .22s ease-out,visibility 0s}
+)CUEPAGE",
+R"CUEPAGE(#wheel,#stage,#info{transition:opacity .22s ease-out,visibility 0s}
 /* while playing, a short note (+15 s, a mode, the next episode) takes the title's row for a moment
 instead of landing on top of it: the title steps back and returns */
 #file,#artist,#infoNote{transition:opacity .16s ease-out}
 #info.noting #file,#info.noting #artist{opacity:0}
 #infoNote{opacity:0;pointer-events:none}
 #info.noting #infoNote{opacity:1}
-)CUEPAGE",
-R"CUEPAGE(#app.sheet-open #wheel,#app.sheet-open #stage,#app.sheet-open #info{visibility:hidden;pointer-events:none;opacity:0;transition:opacity .16s ease-out,visibility 0s linear .16s}
+#app.sheet-open #wheel,#app.sheet-open #stage,#app.sheet-open #info{visibility:hidden;pointer-events:none;opacity:0;transition:opacity .16s ease-out,visibility 0s linear .16s}
 @media(prefers-reduced-motion:reduce){#wheel,#stage,#info,#app.sheet-open #wheel,#app.sheet-open #stage,#app.sheet-open #info{transition:none}}
 #queueSheet{inset:auto!important;left:0;top:0;width:390px;height:var(--sheet-h,800px);background:var(--bg);z-index:5;display:flex;flex-direction:column;box-sizing:border-box;padding:10px 14px;gap:10px;overflow:hidden}
 .q-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;min-height:var(--hit,44px)}
@@ -253,15 +257,15 @@ R"CUEPAGE(#app.sheet-open #wheel,#app.sheet-open #stage,#app.sheet-open #info{vi
 <div id="infoNote" class="abs ell" aria-live="polite" style="left:0;right:0;top:0;text-align:center;height:24px;padding:0 30px;color:var(--fg)"></div>
 <div id="file" class="ell" style="text-align:center;color:var(--dim);height:24px;padding:0 30px"></div>
 <div id="artist" class="ell hide" style="text-align:center;color:var(--dim);height:22px;margin-top:-2px;padding:0 30px"></div>
-<div id="bar" style="position:relative;width:330px;height:44px;margin:4px auto 0;touch-action:none">
+)CUEPAGE",
+R"CUEPAGE(<div id="bar" style="position:relative;width:330px;height:44px;margin:4px auto 0;touch-action:none">
 <div class="abs" style="left:0;right:0;top:18px;height:8px;background:var(--faint)">
 <div id="barFill" class="abs" style="left:0;top:0;bottom:0;background:var(--dim)"></div>
 <div id="chCuts" class="abs" style="inset:0"></div>
 <div id="knob" class="abs" style="top:-4px;width:4px;height:16px;margin-left:-2px;background:var(--px)"></div>
 </div>
 </div>
-)CUEPAGE",
-R"CUEPAGE(<div style="width:330px;margin:0 auto;display:flex;justify-content:space-between;color:var(--dim);height:24px"><span id="leftNote"></span><button id="rightNote" class="note"></button></div>
+<div style="width:330px;margin:0 auto;display:flex;justify-content:space-between;color:var(--dim);height:24px"><span id="leftNote"></span><button id="rightNote" class="note"></button></div>
 </div>
 
 <div id="browse" class="abs hide" style="left:0;top:40px;width:390px;height:372px;background:var(--bg);z-index:2;display:flex;flex-direction:column">
@@ -402,13 +406,13 @@ $('wheel').style.top = wheelTop + 'px';
 $('wheel').style.left = (390 - 344 * wheelScale) / 2 + 'px';
 $('wheel').style.transformOrigin = '0 0';
 $('wheel').style.transform = 'scale(' + wheelScale + ')';
-infoTop = wheelTop - 112;  // render() lifts it for a song's second line
+)CUEPAGE",
+R"CUEPAGE(infoTop = wheelTop - 112;  // render() lifts it for a song's second line
 $('info').style.top = infoTop + (S && S.audioOnly && S.title && S.artist ? -22 : 0) + 'px';
 $('stage').style.height = (wheelTop - 42) + 'px';
 [['bMenu',172,68,80],['bBack',68,172,64],['bFwd',276,172,64],['bPlay',172,276,80]].forEach(function(item) {
 var el = $(item[0]), w = Math.max(item[3],Math.ceil(44 / (k * wheelScale))), h = Math.max(56,Math.ceil(44 / (k * wheelScale)));
-)CUEPAGE",
-R"CUEPAGE(el.style.width = w + 'px'; el.style.height = h + 'px';
+el.style.width = w + 'px'; el.style.height = h + 'px';
 el.style.left = (item[1] - w / 2) + 'px'; el.style.top = (item[2] - h / 2) + 'px';
 });
 var hit = Math.max(44,Math.ceil(44 / k));
@@ -432,7 +436,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', fit)
 fit();
 
 var S = { view: 'home', file: '', pos: 0, dur: 0, speed: 1, vol: 100, paused: true, ended: false, audioOnly: false,
-sub: { has: false, on: false, delay: 0, size: 44, sizeMin: 28, sizeMax: 72, pos: 93, posDefault: 93, posMin: 12, posMax: 97 },
+sub: { has: false, on: false, delay: 0, sync: -1, ph: 0, undo: false, size: 44, sizeMin: 28, sizeMax: 72, pos: 93, posDefault: 93, posMin: 12, posMax: 97 },
 audio: { n: 0, i: 0 }, timer: { m: 0, left: 0 }, next: '', prev: '', color: '#a0508f' };
 var stamp = performance.now();       // when S.pos was true
 var U = { pick: -1, mode: 'tempo', menu: null, idx: 0, edit: null, browse: null, list: null, multiRoot: false, sel: 0, scrub: false, prev: 0, step: 5,
@@ -450,9 +454,10 @@ if (pausePending) { m.paused = prev.paused; m.ended = prev.ended; }
 if (keep('vol', Math.abs(m.vol - prev.vol) < 1.5)) m.vol = prev.vol;
 if (keep('timer', m.timer.m === prev.timer.m)) m.timer = prev.timer;
 if (keep('audio', m.audio.i === prev.audio.i)) m.audio = prev.audio;
-['on', 'delay', 'size', 'pos'].forEach(function (k) {
+['on', 'delay', 'sync', 'size', 'pos'].forEach(function (k) {
 if (keep('sub.' + k, Math.abs(+m.sub[k] - +prev.sub[k]) < .05)) m.sub[k] = prev.sub[k];
 });
+if (hold['sub.sync'] > now && m.sub.sync === 1 && prev.sub.ph === 1 && m.sub.ph === 0) m.sub.ph = 1;
 } else hold = {};
 }
 function livePos() {
@@ -587,6 +592,11 @@ if (relocalize(m.lang)) return;
 var was = S.view, wasFile = S.file, wasMedia = S.media, prev = S, prevLive = livePos();
 reconcile(m, prev, prevLive);
 S = m; stamp = performance.now();
+if (S.sub && prev.sub && S.sub.ph !== prev.sub.ph && S.file === prev.file &&
+(S.sub.ph === 2 || (S.sub.ph === 3 && U.syncAsked && performance.now() - U.syncAsked < 90000))) {
+U.syncNote = { ph: S.sub.ph, until: performance.now() + 8000 };
+setTimeout(function () { if (!document.hidden) render(); }, 8100);
+}
 if (wasFile !== S.file || was !== S.view || wasMedia !== S.media) { coverRetry = 0; clearSends(); cancelGestures(); clearPeek(); }
 if (!U.scrub) U.prev = S.pos;
 if (was !== S.view || (wasFile && wasFile !== S.file)) { U.menu = null; U.edit = null; if (wasFile !== S.file && S.view === 'play' && was === 'play') celebrate(); }
@@ -596,7 +606,8 @@ if (!U.scrub || document.hidden || !linkReady) return;
 var n = m.n, epoch = peekEpoch;
 if (peekFetch) peekFetch.abort();
 peekFetch = new AbortController();
-fetch('/peek?n=' + n, {headers: authHeaders('/peek?n=' + n), cache:'no-store', signal:peekFetch.signal})
+)CUEPAGE",
+R"CUEPAGE(fetch('/peek?n=' + n, {headers: authHeaders('/peek?n=' + n), cache:'no-store', signal:peekFetch.signal})
 .then(function(r) { if (!r.ok) throw Error(); return r.blob(); })
 .then(function(blob) {
 if (!U.scrub || epoch !== peekEpoch || n < peekShown) return;
@@ -614,8 +625,7 @@ socket.onclose = function (ev) {
 if (ws !== socket) return;
 retireLink();
 if (ev.code === 4001) { pendingCode = null; linkStopped = true; token = sessionId = sessionKey = null; try { localStorage.removeItem('cue.token.v2'); } catch (e) {} showPair(code ? t('remote.code_wrong') : ''); return; }
-)CUEPAGE",
-R"CUEPAGE(if (ev.code === 4002) { pendingCode = null; linkStopped = true; showPair(t('remote.code_closed')); return; }
+if (ev.code === 4002) { pendingCode = null; linkStopped = true; showPair(t('remote.code_closed')); return; }
 if (ev.code === 4003) { pendingCode = null; linkStopped = true; showPair(t('remote.locked')); return; }
 scheduleRetry();
 };
@@ -665,7 +675,7 @@ if (writeCommand(o)) { sendAt = now; if (key === 'peek') peekAt = now; }
 if (sendPending.size) sendTimer = setTimeout(drainSends, 80);
 }
 function send(o, throttle) {
-if (/^(toggle|skip|seek|what|peek|next|sub|subdelay|subsize|subpos|audio)$/.test(o.c) && S.media !== undefined) o.media = S.media;
+if (/^(toggle|skip|seek|what|peek|next|sub|subdelay|subsync|subsyncundo|subsize|subpos|audio)$/.test(o.c) && S.media !== undefined) o.media = S.media;
 if (!ws || ws.readyState !== 1 || !linkReady || document.hidden) return false;
 if (throttle) {
 sendPending.set(o.c, o);
@@ -868,7 +878,8 @@ function celebrate() {
 anim('celebrate');
 if (reduced) return;
 var b = $('burst');
-b.innerHTML = '<span class="bp b1"></span><span class="bp b2"></span><span class="bp b3"></span><span class="bp b4"></span><span class="bp b5"></span><span class="bp b6"></span>';
+)CUEPAGE",
+R"CUEPAGE(b.innerHTML = '<span class="bp b1"></span><span class="bp b2"></span><span class="bp b3"></span><span class="bp b4"></span><span class="bp b5"></span><span class="bp b6"></span>';
 setTimeout(function () { b.innerHTML = ''; }, 700);
 }
 var pausedAt = 0;
@@ -893,8 +904,7 @@ blink();
 }
 function glance() {
 faceLater(function () {
-)CUEPAGE",
-R"CUEPAGE(if (S.view === 'play' && !S.paused && !drag && !U.menu && U.browse === null && !U.scrub && !anims.length) {
+if (S.view === 'play' && !S.paused && !drag && !U.menu && U.browse === null && !U.scrub && !anims.length) {
 U.glance = Math.random() < .5 ? -1 : 1; drawFace();
 faceLater(function () { U.glance = 0; drawFace(); }, 700 + Math.random() * 600);
 }
@@ -1026,6 +1036,11 @@ function subSizeText() { return Math.round(S.sub.size / 44 * 100) + '%'; }
 function chapters() { return S.view === 'play' && S.ch && S.ch.length >= 2 ? S.ch : null; }
 function chapterAt(t) { var c = chapters(), k = -1; if (c) for (var i = 0; i < c.length && c[i][0] <= t + .05; ++i) k = i; return k; }
 function chapterName(i) { var c = chapters(); return c[i][1] || t('remote.chapter_n', { n: i + 1 }); }
+function syncNote() {
+var n = U.syncNote;
+if (!n || performance.now() > n.until || S.sub.sync !== 1 || S.sub.ph !== n.ph) return 0;
+return n.ph;
+}
 function rows() {
 if (U.menu === 'chapters') {
 var c = chapters() || [], now = chapterAt(livePos());
@@ -1033,12 +1048,20 @@ return c.map(function (x, i) { return { k: chapterName(i), v: fmt(x[0]), act: 'c
 }
 if (U.menu === 'subs') {
 if (!S.sub.has) return [{ k: t('remote.subtitle'), v: t('remote.none'), act: 'none' }];
-return [
-{ k: t('remote.subtitle'), v: S.sub.on ? t('remote.on') : t('remote.off'), act: 'subs' },
-{ k: t('remote.delay'), v: dec(S.sub.delay, ' s'), act: 'delay' },
-{ k: t('remote.size'), v: subSizeText(), act: 'size' },
-{ k: t('remote.position'), v: subPosText(), act: 'pos' }
-];
+var r = [{ k: t('remote.subtitle'), v: S.sub.on ? t('remote.on') : t('remote.off'), act: 'subs' }];
+if (S.sub.sync >= 0) {
+var note = syncNote(), v = t('remote.on'), vc = '';
+if (S.sub.sync === 0) v = t('remote.off');
+else if (S.sub.ph === 1) { v = t('remote.sync_listening'); vc = 'listen'; }
+else if (note === 2) { v = dec(S.sub.delay, ' s'); vc = 'done'; }
+else if (note === 3) v = t('remote.sync_unsure');
+r.push({ k: t('remote.sync'), v: v, vc: vc, act: 'sync' });
+if (S.sub.sync === 1 && note === 2 && S.sub.undo) r.push({ k: t('remote.undo'), v: '', act: 'syncundo' });
+}
+if (S.sub.sync !== 1) r.push({ k: t('remote.delay'), v: dec(S.sub.delay, ' s'), act: 'delay' });
+r.push({ k: t('remote.size'), v: subSizeText(), act: 'size' });
+r.push({ k: t('remote.position'), v: subPosText(), act: 'pos' });
+return r;
 }
 var r = [{ k: t('remote.subtitles'), v: '▸', act: 'subsMenu' }];
 if (chapters()) r.push({ k: t('remote.chapters'), v: '▸', act: 'chaptersMenu' });
@@ -1055,6 +1078,13 @@ case 'subsMenu': U.menu = 'subs'; U.idx = 0; U.edit = null; break;
 case 'chaptersMenu': U.menu = 'chapters'; U.idx = Math.max(0, chapterAt(livePos())); U.edit = null; break;
 case 'chapter': S.pos = row.at; stamp = performance.now(); holdOn('pos'); send({ c: 'seek', v: row.at }); pop(i); break;
 case 'subs': S.sub.on = !S.sub.on; holdOn('sub.on'); send({ c: 'sub', v: S.sub.on ? 1 : 0 }); pop(i); break;
+case 'sync':
+S.sub.sync = S.sub.sync === 1 ? 0 : 1; holdOn('sub.sync', 2500);
+if (S.sub.sync === 1) { S.sub.ph = 1; U.syncAsked = performance.now(); }  // (it listens at once on the PC: shown before its answer comes)
+U.syncNote = null; U.edit = null;
+send({ c: 'subsync', v: S.sub.sync }); pop(i);
+break;
+case 'syncundo': U.syncNote = null; send({ c: 'subsyncundo', v: 1 }); U.idx = Math.max(0, i - 1); pop(U.idx); break;
 case 'delay': case 'size': case 'pos': U.edit = U.edit === row.act ? null : row.act; break;
 case 'audio': S.audio.i = S.audio.i < 0 ? 0 : (S.audio.i + 1 >= S.audio.n ? -1 : S.audio.i + 1); S.audio.m = S.audio.i < 0 ? S.audio.n : 0; holdOn('audio'); send({ c: 'audio', v: S.audio.i }); pop(i); break;
 case 'timer':
@@ -1077,7 +1107,8 @@ send({ c: 'subpos', v: S.sub.pos }, true);
 }
 render();
 }
-function navBack() {
+)CUEPAGE",
+R"CUEPAGE(function navBack() {
 if (U.browse !== null) { browseUp(); return; }
 if (U.edit) U.edit = null;
 else if (U.menu === 'subs') { U.menu = 'main'; U.idx = 0; }
@@ -1126,8 +1157,7 @@ if (U.browse === null || U.browse === '' || !U.list) return false;
 return U.list.parent !== '' || U.multiRoot;
 }
 function browseUp() {
-)CUEPAGE",
-R"CUEPAGE(if (!browseCanUp()) { closeBrowse(); return; }
+if (!browseCanUp()) { closeBrowse(); return; }
 var from = U.browse;
 openBrowseKeep(U.list.parent, from);
 }
@@ -1277,7 +1307,8 @@ function pumpQueueThumbs(){
 if(document.hidden||!linkReady)return;
 while(queueOpen&&queueThumbBusy<2&&queueImages.length){
 var img=queueImages.shift(),id=+img.dataset.queueThumb;
-if(!img.isConnected||img.dataset.requested==='yes')continue;
+)CUEPAGE",
+R"CUEPAGE(if(!img.isConnected||img.dataset.requested==='yes')continue;
 img.dataset.requested='yes';var epoch=queueThumbEpoch,controller=new AbortController();img.queueController=controller;queueRequests.add(controller);++queueThumbBusy;
 (function(img,id,epoch,controller){
 fetch('/queue-thumb?id='+id, {headers:authHeaders('/queue-thumb?id='+id),cache:'no-store',signal:controller.signal})
@@ -1310,8 +1341,7 @@ if(queueObserver)queueObserver.observe(img);else if(queueImages.length<16&&!img.
 }
 function clearQueueGhosts(){queueGhosts.forEach(function(g){g.remove();});queueGhosts.clear();queueGhostIDs.clear();$('queueGhosts').replaceChildren();}
 function queueRow(item){
-)CUEPAGE",
-R"CUEPAGE(var row=document.createElement('div');row.className='q-row';row.dataset.rowId=item.id;
+var row=document.createElement('div');row.className='q-row';row.dataset.rowId=item.id;
 var grip=document.createElement('button');grip.className='q-grip';grip.dataset.grip=item.id;
 grip.setAttribute('aria-label',t('queue.drag')+' · '+item.name);
 var handle=document.createElement('span');handle.className='q-handle';handle.setAttribute('aria-hidden','true');handle.innerHTML='<i></i><i></i><i></i><i></i><i></i><i></i>';grip.appendChild(handle);
@@ -1415,7 +1445,8 @@ fetch('/queue', {headers:authHeaders('/queue'),cache:'no-store',signal:queueFetc
 }
 function addFromQueue(){queueReturn=true;queueAddMode=true;queueAdded=new Set();queueAddedCount=0;queueFolderAdded=false;queueAddSince=+S.queueNoticeId||0;closeQueue(false);openBrowse();$('browseDone').focus({preventScroll:true});}
 $('bQueue').onclick=function(){showQueue();};$('queueClose').onclick=function(){closeQueue();};
-$('queueAdd').onclick=function(){tick();addFromQueue();};
+)CUEPAGE",
+R"CUEPAGE($('queueAdd').onclick=function(){tick();addFromQueue();};
 $('queueClear').onclick=function(){if(!ws||ws.readyState!==1||!queueData.length)return;tick();send({c:'queue-clear'});reconcileQueue([]);queueHeader();};
 $('browseDone').onclick=function(){tick();closeBrowse();};
 $('browseAddFolder').onclick=function(){if(U.browse&&U.list&&!this.disabled){tick();folderAwait=+S.queueNoticeId||0;queueAddSince=folderAwait;send({c:'queue-folder',path:U.browse});
@@ -1441,8 +1472,7 @@ var target=0;
 for(var i=0;i<d.rows.length;i++)if(y>=d.rows[i].top+d.rows[i].height*.5)target=i;
 d.to=Math.max(0,Math.min(d.rows.length-1,target));
 var shift=d.rows[d.from].height;
-)CUEPAGE",
-R"CUEPAGE(d.rows.forEach(function(item,i){var row=queueRows.get(item.id);if(!row)return;
+d.rows.forEach(function(item,i){var row=queueRows.get(item.id);if(!row)return;
 if(i===d.from)row.style.transform='translateY('+((d.y-d.startY)/d.scale+list.scrollTop-d.scroll)+'px)';
 else{var dy=d.from<d.to&&i>d.from&&i<=d.to?-shift:d.from>d.to&&i>=d.to&&i<d.from?shift:0;
 if(item.top+item.height>=list.scrollTop&&item.top<=list.scrollTop+list.clientHeight)row.style.transform=dy?'translateY('+dy+'px)':'';}
@@ -1548,7 +1578,7 @@ rows().forEach(function (r, j) {
 var on = j === U.idx, cls = (fresh ? ' rise' : '') + (U.flash === j ? ' flash' : ''), st = fresh ? ' style="animation-delay:' + j * 20 + 'ms"' : '';
 if (on && U.edit === r.act && r.act === 'delay')
 h += '<div class="row edit"><span>' + esc(r.k) + '</span><span style="display:flex;align-items:center;gap:10px"><button class="adj" data-adj="-1">-</button><span style="min-width:64px;text-align:center;color:var(--px)">' + esc(r.v) + '</span><button class="adj" data-adj="1">+</button></span></div>';
-else h += '<button class="row' + (on ? ' on' : '') + (r.now ? ' now' : '') + cls + '"' + st + ' data-row="' + j + '"><span>' + esc(r.k) + '</span><span>' + esc(r.v) + '</span></button>';
+else h += '<button class="row' + (on ? ' on' : '') + (r.now ? ' now' : '') + cls + '"' + st + ' data-row="' + j + '"><span>' + esc(r.k) + '</span><span' + (r.vc ? ' class="' + r.vc + '"' : '') + '>' + esc(r.v) + '</span></button>';
 });
 if (fresh) replay($('menuTitle'), 'rise');
 if ($('rows').__html !== h) { $('rows').innerHTML = h; $('rows').__html = h; }
@@ -1558,7 +1588,8 @@ if (fresh) { hi.style.transition = 'none'; hi.style.transform = 'translateY(' + 
 hi.style.transform = 'translateY(' + U.idx * (parseFloat(app.style.getPropertyValue('--row-h')) + 4) + 'px)';
 var box = $('rowsBox'), list = U.menu === 'chapters';
 box.classList.toggle('scroll', list);
-$('menuCount').classList.toggle('hide', !list);
+)CUEPAGE",
+R"CUEPAGE($('menuCount').classList.toggle('hide', !list);
 if (list) $('menuCount').textContent = (U.idx + 1) + ' / ' + rows().length;
 if (list) {
 var rh = parseFloat(app.style.getPropertyValue('--row-h')) + 4, top = U.idx * rh;
@@ -1593,8 +1624,7 @@ $('file').style.color = song ? 'var(--fg)' : '';
 $('artist').textContent = song ? (S.artist || '') : '';
 $('artist').classList.toggle('hide', !(song && S.artist));
 $('info').style.top = infoTop + (song && S.artist ? -22 : 0) + 'px';
-)CUEPAGE",
-R"CUEPAGE(var barPct, knobPct, barColor = 'var(--dim)', right, rightColor = 'var(--dim)';
+var barPct, knobPct, barColor = 'var(--dim)', right, rightColor = 'var(--dim)';
 if (volMode) {
 barPct = knobPct = S.vol / 125 * 100;
 if (S.vol > 100) barColor = rightColor = 'var(--orange)';
@@ -1762,7 +1792,8 @@ if (r) { tick(); act(+r.getAttribute('data-row')); }
 $('subMinus').addEventListener('click', function () { tick(); adjust(U.edit, -1); });
 $('subPlus').addEventListener('click', function () { tick(); adjust(U.edit, 1); });
 function togglePlay() {
-if (S.view !== 'play' || !send({ c: 'toggle' })) return;
+)CUEPAGE",
+R"CUEPAGE(if (S.view !== 'play' || !send({ c: 'toggle' })) return;
 var pos = S.ended ? 0 : livePos();
 if (S.paused || S.ended) { S.paused = false; S.ended = false; anim('hop'); } else S.paused = true;
 S.pos = pos; stamp = performance.now();
@@ -1804,8 +1835,7 @@ if (trackFetch || document.hidden || !linkReady) return;
 var rev = S.queueRevision, controller = trackFetch = new AbortController();
 fetch('/queue', {headers:authHeaders('/queue'), cache:'no-store', signal:trackFetch.signal})
 .then(function (r) { if (!r.ok) throw Error(); return r.json(); })
-)CUEPAGE",
-R"CUEPAGE(.then(function (j) { if (controller.signal.aborted || rev !== S.queueRevision) return; trackItems = j.items.slice(0, 512); trackRev = rev; if (U.pick >= trackItems.length) U.pick = trackItems.length - 1; if (then) then(); render(); })
+.then(function (j) { if (controller.signal.aborted || rev !== S.queueRevision) return; trackItems = j.items.slice(0, 512); trackRev = rev; if (U.pick >= trackItems.length) U.pick = trackItems.length - 1; if (then) then(); render(); })
 .catch(function () {})
 .finally(function () { if (trackFetch === controller) trackFetch = null; });
 }
@@ -2009,7 +2039,8 @@ render(); return;
 }
 try { $('wheel').setPointerCapture(e.pointerId); } catch (x) {}
 drag = { last: g.a, acc: 0, t: performance.now() };
-U.ang = g.a; U.prev = livePos();
+)CUEPAGE",
+R"CUEPAGE(U.ang = g.a; U.prev = livePos();
 drawFace();
 });
 $('wheel').addEventListener('pointermove', function (e) {
@@ -2060,8 +2091,7 @@ var big = Math.max(5, Math.min(60, Math.round(len / 15))), mid = Math.max(2, Mat
 U.step = dt < 45 ? big : (dt < 110 ? mid : small); U.fast = dt < 45;
 if (!U.scrub) scrubStart();
 U.scrub = true;
-)CUEPAGE",
-R"CUEPAGE(U.prev = Math.max(0, Math.min(S.dur, U.prev + dir * U.step));
+U.prev = Math.max(0, Math.min(S.dur, U.prev + dir * U.step));
 U.turns = (U.turns || 0) + dir;
 peek();
 } else {

@@ -63,9 +63,29 @@ struct Track {
   double demux_par = 0;          // its pixels' shape (anamorphic films), when the file says (0: square)
   int demux_rotation = -1;       // how it is turned (phone videos), -1: the engine does not say
   bool hearing_impaired = false;
+  int64_t src_id = -1;  // (1.4.2) the track's own number in the file (Matroska TrackNumber, MP4 track_ID)
 };
 
 enum class SubKind { None, Text, Ass, Bitmap };
+
+// (1.4.2, "sincronia") one subtitle track's timing, kept per track: a film's own track by its
+// number and language (as the chosen track is remembered), a subtitle file beside it by the file
+enum class SyncHow { Manual = 0, Auto = 1, Checked = 2 };  // Checked: the automatic looked, nothing to do (or undone)
+inline constexpr size_t kTrackSyncs = 24;  // a file's tracks kept at most
+struct TrackSync {
+  std::string track;    // "file:<path>" or "id:<n>:<lang>"
+  double delay = 0;     // sub-delay (s)
+  double speed = 1;     // sub-speed (frame rates)
+  SyncHow how = SyncHow::Manual;
+  std::string copy;     // the corrected copy in Cue's folder (cuts, the fine pass), empty: none
+  // (1.4.2, the automatic's housekeeping: sub_sync_cache.h)
+  std::string print;    // what the subtitle was when it was looked at (sub_sync_cache.h: track_print); "" unknown
+  int algo = 0;         // the analysis it was looked at with (kSyncAlgo); 0: before this was kept (taken as now); -1: look again
+  int fails = 0;        // the helper broke (crashed, stalled) this many times in a row on it
+  int64_t failed_at = 0;  // the last time (unix seconds)
+  std::string fail_ver; // the Cue that broke on it (a new one tries again)
+  int64_t used = 0;     // (1.4.2) a timing kept apart from the recents (SettingsStore::syncs_kept): when it was last of use
+};
 
 // Media-specific state: one entry per file, newest first.
 struct RecentItem {
@@ -79,7 +99,15 @@ struct RecentItem {
   int64_t sid = -1, aid = -1;
   std::string sid_lang, aid_lang;
   bool sub_visible = true;
+  // (until 1.4.1 one delay for the whole file; kept for the tracks that have no timing of their
+  // own, so a film timed by hand before 1.4.2 opens as it was)
   double sub_delay = 0;
+  bool ended = false;   // (1.4.2) watched to its end the last time (its sync copies may go: sub_sync_cache.h)
+  std::vector<TrackSync> syncs;  // (1.4.2) each track's own timing, newest first
+  TrackSync* sync_for(const std::string& track) {
+    for (auto& t : syncs) if (t.track == track) return &t;
+    return nullptr;
+  }
   // what the home says of it beyond its name: a song's artist (from its tags), a book's chapters
   // and the one it was left in (-1: unknown)
   std::string artist;

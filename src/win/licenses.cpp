@@ -87,6 +87,9 @@ LRESULT CALLBACK proc(HWND w,UINT message,WPARAM wp,LPARAM lp) {
       for(const auto* name:{L"CueOmni",L"CueClean",L"CueReadable"})add(std::wstring(name)+L" · OFL",v->base/L"licenses"/(std::wstring(name)+L"-OFL.txt"));
       // the pixel glyphs for Chinese and other scripts (Fusion Pixel Font, converted subset)
       add(L"Fusion Pixel Font · OFL",v->base/L"licenses"/L"FusionPixel-OFL.txt");
+      // the subtitle sync's speech detector (libfvad, WebRTC's: BSD-3-Clause and its patent grant)
+      add(L"libfvad · BSD-3-Clause",v->base/L"licenses"/L"libfvad-LICENSE.txt");
+      add(L"libfvad · WebRTC patents",v->base/L"licenses"/L"libfvad-PATENTS.txt");
       auto notices=v->base/L"third_party/libmpv/notices";
       std::vector<Document> third;
       std::error_code ec;

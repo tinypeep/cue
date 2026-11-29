@@ -657,7 +657,9 @@ std::string state_json(const State& s) {
   o += ",\"cover\":" + std::to_string(s.cover);
   if (s.audio_only && !s.title.empty()) o += ",\"title\":" + escape(s.title) + ",\"artist\":" + escape(s.artist);
   o += std::string(",\"sub\":{\"has\":") + (s.has_subs ? "true" : "false") + ",\"on\":" + (s.subs_on ? "true" : "false") +
-       ",\"delay\":" + num(s.sub_delay, 2) + ",\"size\":" + std::to_string(s.sub_size) +
+       ",\"delay\":" + num(s.sub_delay, 2) + ",\"sync\":" + std::to_string(s.sub_sync) +
+       ",\"ph\":" + std::to_string(s.sub_sync_phase) + ",\"undo\":" + (s.sub_sync_undo ? "true" : "false") +
+       ",\"size\":" + std::to_string(s.sub_size) +
        ",\"sizeMin\":" + std::to_string(s.sub_size_min) + ",\"sizeMax\":" + std::to_string(s.sub_size_max) +
        ",\"pos\":" + num(s.sub_pos, 1) + ",\"posDefault\":" + num(s.sub_pos_default, 1) +
        ",\"posMin\":" + num(s.sub_pos_min, 1) + ",\"posMax\":" + num(s.sub_pos_max, 1) + "}";
@@ -725,6 +727,8 @@ bool parse_command(std::string_view text, Command& out) {
   if (out.c == "subsize") return out.v >= 28 && out.v <= 72;
   if (out.c == "subpos") return out.v >= 12 && out.v <= 97;
   if (out.c == "subdelay") return std::abs(out.v) <= 600;
+  if (out.c == "subsync") return out.v == 0 || out.v == 1;
+  if (out.c == "subsyncundo") return out.v == 1;
   if (out.c == "audio") return out.v >= -1 && out.v <= 1000;
   return false;
 }

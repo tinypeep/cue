@@ -11,6 +11,12 @@
 //          is read (a small JPEG like a film's frame, read again only when the file changes),
 //          else the cover the helper took once (kept the same way), else none
 // One file per recent entry at most, removed with the entry (and all of them with "clear recents").
+//
+// (1.4.2, "mostrar uma pasta") a file of the folder on the home that was never opened: the picture
+// Windows already keeps for it (Explorer's own thumbnail cache, read only: nothing is made, the
+// file is not touched, no other program's code runs), else none (the App then asks Cue's helper,
+// for a file on this PC's own disks only). With keep false, nothing of it is written:
+// a picture lives in memory only.
 #pragma once
 #include <windows.h>
 
@@ -53,15 +59,21 @@ class RecentThumbs {
 
   // Looks for the pictures of these entries (newest first), skipping what is known or asked.
   // last: when each was last opened (unix seconds), to tell a film's frame that is out of date.
-  struct Want { std::string path; bool audio = false; int64_t last = 0; };
+  // folder: a file of the folder on the home never opened (Windows' cached thumbnail first);
+  // keep: what is found may be written to Cue's folder (always, since 1.4.2 keeps everything)
+  struct Want { std::string path; bool audio = false; int64_t last = 0; bool folder = false; bool keep = true; };
   void want(const std::vector<Want>& entries);
   // A frame or a cover the helper took (opaque, small): reduced, written, answered as fresh.
-  void save_frame(const std::string& path, std::vector<uint32_t> px, int w, int h, bool cover = false);
+  // keep false: answered, never written
+  void save_frame(const std::string& path, std::vector<uint32_t> px, int w, int h, bool cover = false, bool keep = true);
   // a file is opening: pictures still waiting to be read wait for the next time the home is shown
   // (the one being read finishes), so they never compete with the film for the disk
   void pause_loads();
   // The recent list changed: pictures of entries no longer in it are deleted (all, when empty).
   void keep_only(const std::vector<std::string>& paths);
+  // The same, done now on the calling thread (Cue closing: its worker is let go without finishing
+  // what it was asked). Only file names in Cue's own folder: a few milliseconds
+  void keep_only_now(const std::vector<std::string>& paths);
 
  private:
   struct Job {
@@ -69,6 +81,7 @@ class RecentThumbs {
     std::string path;
     bool audio = false;
     bool cover = false;  // (a song's cover taken by Cue's helper: shown square)
+    bool folder = false, write = true;  // (see Want: folder, keep)
     int64_t last = 0;
     std::vector<uint32_t> px;
     int w = 0, h = 0;
@@ -83,6 +96,8 @@ class RecentThumbs {
     std::deque<Job> jobs;
     bool quit = false;
   };
+  static void prune(const std::filesystem::path& dir, const std::vector<std::string>& keep_paths);
+  std::filesystem::path dir_;  // (Cue's folder of pictures, for keep_only_now)
   static bool write_picture(const std::filesystem::path& dir, const std::string& path, const HomeThumb& t);
   static void run(std::shared_ptr<Shared> sh);
   void push(Job j);

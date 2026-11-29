@@ -1,4 +1,4 @@
-// Persisted IDs: -1 small, 2 medium (the default), 0 large, 3 larger (1 was the old 1.5x "larger": read as 3).
+// Persisted IDs: -1 small, 2 standard ("medium" in the code; the default), 0 large, 3 larger (1 was the old 1.5x "larger": read as 3).
 constexpr int kDefaultUiSize = 2;
 #pragma once
 #include <algorithm>
@@ -30,7 +30,7 @@ inline int next_ui_size(int choice, int direction) { return ui_size_choice(ui_si
 // choice: persisted id: -1 small, 2 medium, 0 large, 3 larger.
 inline double ui_scale_at(unsigned dpi, double k, int choice) {
   if (dpi < 48) dpi = 96;
-  static const double mult[kUiSizes] = {0.5, 0.75, 1.0, 1.25};  // pequena, média, grande, maior
+  static const double mult[kUiSizes] = {0.5, 0.75, 1.0, 1.25};  // pequena, padrão, grande, maior
   return std::max(1.0, std::round(dpi / 48.0 * k * mult[ui_size_index(choice)] * 2) / 2);
 }
 // The scale of the smallest windows (the reference size): what minimum window sizes use.
@@ -92,17 +92,20 @@ inline double portrait_shrink(double ps) {
 }
 inline double portrait_scale(double s, int cw, int ch, int choice) {
   if (cw <= 0) return s;
-  if (ch > cw && !compact_video_dock(s, cw, ch)) return s;
+  if (ch >= cw * 1.15 && !compact_video_dock(s, cw, ch)) return s;
   if (ch < cw * 1.15) {
-    // a squarish window (1:1 video, 4:3 easing in from 0.75): the landscape dock, but raised
-    // until it fills a share of the width, so the controls are not lost under a tall picture
+    // a squarish window (1:1 video, 4:3 easing in from 0.75, and a little taller than wide up to
+    // 1.15): the landscape dock, but raised until it fills a share of the width, so the controls
+    // are not lost under a tall picture. (1.4.2: the shares went up, the medium size's from 0.67
+    // to 0.89, a step of art px bigger at 1:1; and a window a little taller than wide gets the
+    // same, no longer the vertical video's 15% off: Biel, the bar was small under a 1:1 video.
+    // Then, the same day, a step back: in a bigger window 0.89 made the bar 88% of the width and
+    // its menus huge; the medium size's 0.70 keeps it about two thirds, Biel's choice "B")
     double t = std::clamp((ch / (double)cw - 0.75) / 0.25, 0.0, 1.0);
     if (t <= 0) return s;
-    static const double sq[kUiSizes] = {0.56, 0.67, 0.76, 0.84};
+    static const double sq[kUiSizes] = {0.60, 0.70, 0.78, 0.84};  // (well under 0.9: the whole bar fits, nothing folds)
     double want = cw * sq[ui_size_index(choice)] * t / kLandscapeDockW;
-    double ps = std::max(s, std::min(std::floor(want * 2) / 2, s + 1.5));
-    // a little taller than wide (5:6 ... 1:1): a vertical video too, the same 15% off
-    return ch > cw ? portrait_shrink(ps) : ps;
+    return std::max(s, std::min(std::floor(want * 2) / 2, s + 1.5));
   }
   static const double share[kUiSizes] = {0.72, 0.80, 0.88, 0.94};
   double want = cw * share[ui_size_index(choice)] / kCompactDockW;
@@ -165,4 +168,3 @@ inline double mini_fit(int cw, int ch, bool song) {
 inline double mini_scale(unsigned dpi, int cw, int ch, int choice, bool song) {
   return std::max(1.0, std::min(ui_base_scale(dpi, choice), mini_fit(cw, ch, song)));
 }
-inline double card_scale(double s, int cw, int ch) { return std::max(1.0, std::min(s, mini_fit(cw, ch, true))); }

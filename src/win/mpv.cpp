@@ -189,6 +189,7 @@ std::vector<Track> Mpv::parse_tracks(const mpv_node* n) {
     const mpv_node* t = &n->u.list->values[i];
     Track tr;
     tr.id = node_int(node_get(t, "id"));
+    if (const mpv_node* sid = node_get(t, "src-id"); sid && sid->format == MPV_FORMAT_INT64) tr.src_id = sid->u.int64;
     tr.type = node_str(node_get(t, "type"));
     tr.lang = node_str(node_get(t, "lang"));
     tr.title = node_str(node_get(t, "title"));

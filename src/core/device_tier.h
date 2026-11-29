@@ -38,7 +38,6 @@ struct DeviceTier {
   int threads = 8;
 
   bool software() const { return gpu == GpuTier::Software; }
-  bool integrated() const { return gpu == GpuTier::Light; }
   bool weak_cpu() const { return threads <= 8; }
 
   // Music's spectrum picture: 30 fps on a weak CPU or non-dedicated graphics halves the lavfi
@@ -62,6 +61,16 @@ struct DeviceTier {
   // priority): not on a PC with 2 threads or fewer, nor on software rendering, where even an
   // idle helper competes with the film's own decoding. The chapters' names still work there.
   bool sound_parts() const { return !software() && threads > 2; }
+
+  // Subtitle sync on its own (a subtitle came in): the same as the sound parts, a helper at idle
+  // priority hearing a few minutes of the film. Asked for by the person it runs anywhere
+  // (sub_sync_plan.h, allowance).
+  bool sub_sync() const { return !software() && threads > 2; }
+  // (1.4.2, 26/11, Biel: "não queria atrapalhar as pessoas que têm computadores mais fracos") The
+  // whole film heard on its own in the background (a minute or more of reading and listening):
+  // only with 6 threads or more. With 3 to 5 (an i3, a Pentium, a Celeron) the short check alone,
+  // once per subtitle; below that (or drawing by software) the switch starts off (sub_sync()).
+  bool sub_sync_whole() const { return sub_sync() && threads >= 6; }
 };
 
 // The film's clock (`video-sync`): `display-resample` draws at the screen's refresh rate so the UI

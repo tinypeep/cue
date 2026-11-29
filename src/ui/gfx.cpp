@@ -66,6 +66,8 @@ const BitmapDef* bmp(std::string_view name) {
         {"box-on", 7, 7, "#######" "#.....#" "#....##" "##..#.#" "#.##..#" "#.....#" "#######"},
         // back to how it was: an arrow going round, anticlockwise (drawn mirrored, it is "undo")
         {"reset", 7, 7, "###.##." "##....#" "#.#...#" "......#" "#.....#" ".#...#." "..###.."},
+        // the delay back to zero (24/11): a thin arrow turning back, as light as the minus and plus beside it
+        {"back-zero", 7, 6, ".#....." "#####.." ".#...#." "......#" ".....#." "#####.."},
         // the mini player: a small picture in the corner of a big one
         // back to the full player: the picture grows from the corner it was in
         {"expand", 9, 7, "#########" "#.......#" "#.#####.#" "#.#####.#" "#.#####.#" "#.......#" "#########"},  // (16/11: the frame filled, the pair of "mini")
@@ -402,7 +404,48 @@ void Canvas::blit(const Canvas& src, int x, int y, double a) {
         else if (sa) d[i] = premultiplied(v) ? over_premul(v, d[i], 255 - sa) : over(v, d[i]);  // transparent pixels are skipped
       }
     } else {
-      for (int i = i0; i < i1; ++i) {
+      int i = i0;
+#if defined(__SSE2__) || defined(_M_X64)
+      // (1.4.2) four pixels at a time here too (a light or a picture fading: the one to continue at
+      // rest, "mostrar imagens" changing): each channel scaled by A with the rounded division by
+      // 255 of over_premul (exact up to 65535: c * A + 127 is at most 65152), then, when the four
+      // scaled pixels are premultiplied, over_premul's own arithmetic. A scaled alpha is never 255
+      // (A < 255), and a scaled pixel of alpha 0 is 0 (premultiplied), which leaves its pixel as it
+      // was, as the one-pixel code skips it. Anything else goes through the one-pixel code below.
+      const __m128i zero = _mm_setzero_si128(), k_255 = _mm_set1_epi32(255), k_127 = _mm_set1_epi16(127), k_1 = _mm_set1_epi16(1);
+      const __m128i k_a = _mm_set1_epi16((short)A);
+      for (; i + 4 <= i1; i += 4) {
+        const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i*>(s + i));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(raw, zero)) == 0xFFFF) continue;
+        __m128i lo = _mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(raw, zero), k_a), k_127);
+        __m128i hi = _mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(raw, zero), k_a), k_127);
+        lo = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(lo, k_1), _mm_srli_epi16(lo, 8)), 8);
+        hi = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(hi, k_1), _mm_srli_epi16(hi, 8)), 8);
+        const __m128i sv = _mm_packus_epi16(lo, hi);
+        const __m128i al = _mm_srli_epi32(sv, 24);
+        __m128i rep = _mm_or_si128(al, _mm_slli_epi32(al, 8));
+        rep = _mm_or_si128(rep, _mm_slli_epi32(rep, 16));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(sv, rep), rep)) != 0xFFFF) {
+          for (int k = i; k < i + 4; ++k) {
+            const uint32_t v = s[k];
+            if (!v) continue;
+            auto ch = [&](int sh) { return ((((v >> sh) & 255) * A + 127) / 255) << sh; };
+            const uint32_t q = ch(24) | ch(16) | ch(8) | ch(0), qa = q >> 24;
+            if (qa) d[k] = premultiplied(q) ? over_premul(q, d[k], 255 - qa) : over(q, d[k]);
+          }
+          continue;
+        }
+        const __m128i inv = _mm_sub_epi32(k_255, al);
+        const __m128i inv16 = _mm_or_si128(inv, _mm_slli_epi32(inv, 16));
+        const __m128i dv = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d + i));
+        __m128i dlo = _mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(dv, zero), _mm_unpacklo_epi32(inv16, inv16)), k_127);
+        __m128i dhi = _mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(dv, zero), _mm_unpackhi_epi32(inv16, inv16)), k_127);
+        dlo = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(dlo, k_1), _mm_srli_epi16(dlo, 8)), 8);
+        dhi = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(dhi, k_1), _mm_srli_epi16(dhi, 8)), 8);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(d + i), _mm_add_epi8(_mm_packus_epi16(dlo, dhi), sv));
+      }
+#endif
+      for (; i < i1; ++i) {
         uint32_t v = s[i];
         if (!v) continue;
         auto ch = [&](int sh) { return ((((v >> sh) & 255) * A + 127) / 255) << sh; };

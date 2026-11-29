@@ -46,6 +46,10 @@ button:focus-visible{outline:2px solid var(--px);outline-offset:3px}
 #scrubC{left:8px;right:8px;top:8px;height:20px;text-align:center;color:var(--dim);font-size:16px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #scrub.peeking #scrubC{left:0;right:0;top:0;height:28px;line-height:28px;padding:0 8px;background:#000c;color:var(--fg)}
 .row.edit{background:var(--press);color:var(--fg)}
+/* the automatic sync (1.4.2): listening, a light runs through the word, in steps like the PC's; just set, the new delay in the accent */
+.row .listen{color:transparent;background:linear-gradient(90deg,var(--dim) 0 35%,var(--fg) 45% 55%,var(--dim) 65% 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;animation:listen 1.6s steps(16) infinite}
+@keyframes listen{from{background-position:100% 0}to{background-position:0 0}}
+.row .done{color:var(--px)}
 .adj{width:var(--hit,44px);height:var(--hit,44px);background:var(--sheet);border:2px solid var(--edge);border-radius:2px;color:var(--fg)}
 .adj:active{background:var(--press)}
 .card{position:absolute;box-sizing:border-box;background:var(--sheet);border:2px solid var(--edge);border-radius:2px;text-align:left;padding:8px 12px;display:flex;flex-direction:column;gap:2px}
@@ -127,7 +131,7 @@ button:focus-visible{outline:2px solid var(--px);outline-offset:3px}
 #grid::-webkit-scrollbar{display:none}
 #queueSheet .icon,#bQueue{min-width:var(--hit,44px);min-height:var(--hit,44px)}
 #queueItems button{min-height:var(--hit,44px)}
-@media (prefers-reduced-motion: reduce){.dot,#rowHi,#glow,#face,.wbtn,.center,.icon,.tile,.ftile,.row,.card,.key,.crumb{transition:none!important}.tile.sel,.ftile.sel,.boing{animation:none}.zz,.bp,.cf{animation:none;display:none}.cell,.thumb img,#peekImg{transition:none}.rise,.popin,.slideup,.flash,#linked .eyes,#linked.out{animation:none}}
+@media (prefers-reduced-motion: reduce){.row .listen{animation:none;background:none;color:var(--fg)}.dot,#rowHi,#glow,#face,.wbtn,.center,.icon,.tile,.ftile,.row,.card,.key,.crumb{transition:none!important}.tile.sel,.ftile.sel,.boing{animation:none}.zz,.bp,.cf{animation:none;display:none}.cell,.thumb img,#peekImg{transition:none}.rise,.popin,.slideup,.flash,#linked .eyes,#linked.out{animation:none}}
 .sheet-lock{overflow-y:hidden!important}
 /* sheets crossfade with the remote underneath: it fades out as a sheet arrives, and back in as it leaves */
 #wheel,#stage,#info{transition:opacity .22s ease-out,visibility 0s}
@@ -438,7 +442,7 @@ fit();
 
 // ── state ─────────────────────────────────────────────────────────
 var S = { view: 'home', file: '', pos: 0, dur: 0, speed: 1, vol: 100, paused: true, ended: false, audioOnly: false,
-  sub: { has: false, on: false, delay: 0, size: 44, sizeMin: 28, sizeMax: 72, pos: 93, posDefault: 93, posMin: 12, posMax: 97 },
+  sub: { has: false, on: false, delay: 0, sync: -1, ph: 0, undo: false, size: 44, sizeMin: 28, sizeMax: 72, pos: 93, posDefault: 93, posMin: 12, posMax: 97 },
   audio: { n: 0, i: 0 }, timer: { m: 0, left: 0 }, next: '', prev: '', color: '#a0508f' };
 var stamp = performance.now();       // when S.pos was true
 var U = { pick: -1, mode: 'tempo', menu: null, idx: 0, edit: null, browse: null, list: null, multiRoot: false, sel: 0, scrub: false, prev: 0, step: 5,
@@ -458,9 +462,11 @@ function reconcile(m, prev, prevLive) {
     if (keep('vol', Math.abs(m.vol - prev.vol) < 1.5)) m.vol = prev.vol;
     if (keep('timer', m.timer.m === prev.timer.m)) m.timer = prev.timer;
     if (keep('audio', m.audio.i === prev.audio.i)) m.audio = prev.audio;
-    ['on', 'delay', 'size', 'pos'].forEach(function (k) {
+    ['on', 'delay', 'sync', 'size', 'pos'].forEach(function (k) {
       if (keep('sub.' + k, Math.abs(+m.sub[k] - +prev.sub[k]) < .05)) m.sub[k] = prev.sub[k];
     });
+    // (just turned on here: "listening" until the PC says otherwise, not "on" for a beat)
+    if (hold['sub.sync'] > now && m.sub.sync === 1 && prev.sub.ph === 1 && m.sub.ph === 0) m.sub.ph = 1;
   } else hold = {};
 }
 function livePos() {
@@ -604,6 +610,14 @@ function connect(code) {
       var was = S.view, wasFile = S.file, wasMedia = S.media, prev = S, prevLive = livePos();
       reconcile(m, prev, prevLive);
       S = m; stamp = performance.now();
+      // the automatic sync answered (set, or not sure): said in its row a moment
+      // ("not sure" only for a sync asked here, as the PC says it only when asked: on its own it
+      // changes nothing and says nothing)
+      if (S.sub && prev.sub && S.sub.ph !== prev.sub.ph && S.file === prev.file &&
+          (S.sub.ph === 2 || (S.sub.ph === 3 && U.syncAsked && performance.now() - U.syncAsked < 90000))) {
+        U.syncNote = { ph: S.sub.ph, until: performance.now() + 8000 };
+        setTimeout(function () { if (!document.hidden) render(); }, 8100);
+      }
       if (wasFile !== S.file || was !== S.view || wasMedia !== S.media) { coverRetry = 0; clearSends(); cancelGestures(); clearPeek(); }
       if (!U.scrub) U.prev = S.pos;
       if (was !== S.view || (wasFile && wasFile !== S.file)) { U.menu = null; U.edit = null; if (wasFile !== S.file && S.view === 'play' && was === 'play') celebrate(); }
@@ -685,7 +699,7 @@ function drainSends() {
   if (sendPending.size) sendTimer = setTimeout(drainSends, 80);
 }
 function send(o, throttle) {
-  if (/^(toggle|skip|seek|what|peek|next|sub|subdelay|subsize|subpos|audio)$/.test(o.c) && S.media !== undefined) o.media = S.media;
+  if (/^(toggle|skip|seek|what|peek|next|sub|subdelay|subsync|subsyncundo|subsize|subpos|audio)$/.test(o.c) && S.media !== undefined) o.media = S.media;
   if (!ws || ws.readyState !== 1 || !linkReady || document.hidden) return false;
   if (throttle) {
     sendPending.set(o.c, o);
@@ -1073,6 +1087,12 @@ function subSizeText() { return Math.round(S.sub.size / 44 * 100) + '%'; }
 function chapters() { return S.view === 'play' && S.ch && S.ch.length >= 2 ? S.ch : null; }
 function chapterAt(t) { var c = chapters(), k = -1; if (c) for (var i = 0; i < c.length && c[i][0] <= t + .05; ++i) k = i; return k; }
 function chapterName(i) { var c = chapters(); return c[i][1] || t('remote.chapter_n', { n: i + 1 }); }
+// the automatic sync's answer, a moment on the phone: 2 set, 3 not sure (8 s from when it came)
+function syncNote() {
+  var n = U.syncNote;
+  if (!n || performance.now() > n.until || S.sub.sync !== 1 || S.sub.ph !== n.ph) return 0;
+  return n.ph;
+}
 function rows() {
   if (U.menu === 'chapters') {
     var c = chapters() || [], now = chapterAt(livePos());
@@ -1080,12 +1100,24 @@ function rows() {
   }
   if (U.menu === 'subs') {
     if (!S.sub.has) return [{ k: t('remote.subtitle'), v: t('remote.none'), act: 'none' }];
-    return [
-      { k: t('remote.subtitle'), v: S.sub.on ? t('remote.on') : t('remote.off'), act: 'subs' },
-      { k: t('remote.delay'), v: dec(S.sub.delay, ' s'), act: 'delay' },
-      { k: t('remote.size'), v: subSizeText(), act: 'size' },
-      { k: t('remote.position'), v: subPosText(), act: 'pos' }
-    ];
+    // (1.4.2) the automatic sync, as on the PC: a switch for a text subtitle that is on; off (or
+    // a subtitle of pictures) the delay by hand comes in under it. Listening, a light runs through
+    // the word; just set, the new delay shows in the accent a moment; not sure, it says so. While
+    // the PC can still take its answer back, "undo" stands under it
+    var r = [{ k: t('remote.subtitle'), v: S.sub.on ? t('remote.on') : t('remote.off'), act: 'subs' }];
+    if (S.sub.sync >= 0) {
+      var note = syncNote(), v = t('remote.on'), vc = '';
+      if (S.sub.sync === 0) v = t('remote.off');
+      else if (S.sub.ph === 1) { v = t('remote.sync_listening'); vc = 'listen'; }
+      else if (note === 2) { v = dec(S.sub.delay, ' s'); vc = 'done'; }
+      else if (note === 3) v = t('remote.sync_unsure');
+      r.push({ k: t('remote.sync'), v: v, vc: vc, act: 'sync' });
+      if (S.sub.sync === 1 && note === 2 && S.sub.undo) r.push({ k: t('remote.undo'), v: '', act: 'syncundo' });
+    }
+    if (S.sub.sync !== 1) r.push({ k: t('remote.delay'), v: dec(S.sub.delay, ' s'), act: 'delay' });
+    r.push({ k: t('remote.size'), v: subSizeText(), act: 'size' });
+    r.push({ k: t('remote.position'), v: subPosText(), act: 'pos' });
+    return r;
   }
   var r = [{ k: t('remote.subtitles'), v: '▸', act: 'subsMenu' }];
   if (chapters()) r.push({ k: t('remote.chapters'), v: '▸', act: 'chaptersMenu' });
@@ -1102,6 +1134,13 @@ function act(i) {
     case 'chaptersMenu': U.menu = 'chapters'; U.idx = Math.max(0, chapterAt(livePos())); U.edit = null; break;
     case 'chapter': S.pos = row.at; stamp = performance.now(); holdOn('pos'); send({ c: 'seek', v: row.at }); pop(i); break;
     case 'subs': S.sub.on = !S.sub.on; holdOn('sub.on'); send({ c: 'sub', v: S.sub.on ? 1 : 0 }); pop(i); break;
+    case 'sync':
+      S.sub.sync = S.sub.sync === 1 ? 0 : 1; holdOn('sub.sync', 2500);
+      if (S.sub.sync === 1) { S.sub.ph = 1; U.syncAsked = performance.now(); }  // (it listens at once on the PC: shown before its answer comes)
+      U.syncNote = null; U.edit = null;
+      send({ c: 'subsync', v: S.sub.sync }); pop(i);
+      break;
+    case 'syncundo': U.syncNote = null; send({ c: 'subsyncundo', v: 1 }); U.idx = Math.max(0, i - 1); pop(U.idx); break;
     case 'delay': case 'size': case 'pos': U.edit = U.edit === row.act ? null : row.act; break;
     case 'audio': S.audio.i = S.audio.i < 0 ? 0 : (S.audio.i + 1 >= S.audio.n ? -1 : S.audio.i + 1); S.audio.m = S.audio.i < 0 ? S.audio.n : 0; holdOn('audio'); send({ c: 'audio', v: S.audio.i }); pop(i); break;
     case 'timer':
@@ -1625,7 +1664,7 @@ function render() {
       var on = j === U.idx, cls = (fresh ? ' rise' : '') + (U.flash === j ? ' flash' : ''), st = fresh ? ' style="animation-delay:' + j * 20 + 'ms"' : '';
       if (on && U.edit === r.act && r.act === 'delay')
         h += '<div class="row edit"><span>' + esc(r.k) + '</span><span style="display:flex;align-items:center;gap:10px"><button class="adj" data-adj="-1">-</button><span style="min-width:64px;text-align:center;color:var(--px)">' + esc(r.v) + '</span><button class="adj" data-adj="1">+</button></span></div>';
-      else h += '<button class="row' + (on ? ' on' : '') + (r.now ? ' now' : '') + cls + '"' + st + ' data-row="' + j + '"><span>' + esc(r.k) + '</span><span>' + esc(r.v) + '</span></button>';
+      else h += '<button class="row' + (on ? ' on' : '') + (r.now ? ' now' : '') + cls + '"' + st + ' data-row="' + j + '"><span>' + esc(r.k) + '</span><span' + (r.vc ? ' class="' + r.vc + '"' : '') + '>' + esc(r.v) + '</span></button>';
     });
     if (fresh) replay($('menuTitle'), 'rise');
     if ($('rows').__html !== h) { $('rows').innerHTML = h; $('rows').__html = h; }

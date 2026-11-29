@@ -30,7 +30,15 @@ int main() {
       // without its background the bar runs along the foot; with it, the film's compact bar
       const bool full = free_style;
       assert(p.music_full_ == full);
-      if (!full) assert(d0.w < W / 2 && std::abs(d0.x + d0.w / 2 - W / 2) <= 1);
+      // with its background, centred; in the centred frame as wide as the spectrum's wings (29/11)
+      if (!full) {
+        assert(std::abs(d0.x + d0.w / 2 - W / 2) <= 1);
+        const MusicScene& S = p.in.music_scene;
+        if (p.view().frame == MusicFrame::Centre)
+          assert(std::abs(d0.w - (S.side + 2.0 * (S.wing_gap + S.wing_w)) * p.in.music_view.f) <= 2 * s + 1);
+        else
+          assert(d0.w < W / 2);
+      }
       // the next song: the scene is off and on again within one redraw, the view reset
       p.in.music_title = "DNA"; p.in.music_artist = "Number Teddie"; p.in.time = 0; p.in.dur = 0; p.in.has_next = false;
       p.in.cover_scene = false; p.in.music_view = {}; p.changed(t);

@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
   ob.go(3, now); run(1.2); ob.render(c, now); save_canvas(c, out + "/ob-size-without.png");
   ob.go(2, now); run(1.0); ob.set_controls_free(false, now); run(0.8);
   ob.go(3, now); run(1.2); ob.render(c, now); save_canvas(c, out + "/ob-size.png");
-  const char* names[4] = {"pequena", "media", "grande", "maior"};
+  const char* names[4] = {"pequena", "padrao", "grande", "maior"};
   for (int i = 0; i < 4; ++i) { ob.set_scale_choice(ui_size_choice(i), now); run(0.5); ob.render(c, now); save_canvas(c, out + "/ob-size-" + names[i] + ".png"); }
   ob.set_scale_choice(ui_size_choice(1), now); run(0.5);
   ob.mouse_move(ob.w - 40 * s, ob.h - 20 * s, now); run(0.3); ob.render(c, now); save_canvas(c, out + "/ob-size-hover.png");

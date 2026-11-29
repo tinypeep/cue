@@ -22,6 +22,13 @@
 struct PlayInput {
   int w = 0, h = 0; double s = 2;
   bool fullscreen = false;
+  // (1.4.2, Biel 26/11) an edge of the window held: the interface's scale holds until it is let
+  // go, but the menus are laid out in the one the window will have then (0: not sizing), so they
+  // fit the window as it is at every step, as if opened at that size
+  double sizing_s = 0, sizing_base = 0;
+  // (1.4.2, Biel 26/11) the smallest pixel the home's Settings, a sheet across, may take before it
+  // turns into a column instead: the smallest interface size's, on this screen (0: no floor)
+  double home_floor_s = 0;
   bool paused = false;
   bool audio_only = false;
   double time = 0, dur = 0, volume = 100;
@@ -43,6 +50,10 @@ struct PlayInput {
   std::vector<int64_t> amix_ids;  // the tracks playing together (2 or more while amix)
   bool sub_visible = true;
   double sub_delay = 0;
+  // subtitle sync (1.4.2, "sincronia"): what the CC panel's sync line says
+  int sub_sync_mode = 1;         // the word beside the number: 0 manual, 1 auto (this track, as kept)
+  int sub_sync_phase = 0;        // 0 nothing to say, 1 listening, 2 set by the automatic one, 3 not sure (shown as 0)
+  double sub_sync_since = 0;     // listening since (the clock given to tick): the light in "auto" runs from it
   SubStyle style, default_style;
   SubKind kind = SubKind::None;  // kind of the selected subtitle track
   int sub_lines = 1, sub_chars = 28;
@@ -99,6 +110,9 @@ struct PlayInput {
   bool smooth_motion = false;    // blend frames at their changes (no judder on pans), a choice (off by default)
   bool chapters_on = true;       // chapters shown and used (Settings; when off, `chapters` stays empty)
   std::string music_title, music_artist;
+  // who alone, without the album (music_artist reads "artist · album" when the file names both):
+  // the strip shows only this one; empty, it shows music_artist
+  std::string music_by;
   // the card's cover drawn by Cue (the spectrum-alone look has no cover in the engine's picture):
   // read ahead at the card's size; shown while the card is up and no turn is drawing it
   std::shared_ptr<const CoverArt> card_art;
@@ -121,7 +135,7 @@ enum class PA {
   TogglePause, SeekRel, SeekAbs, SeekAbsExact, Volume, ToggleMute, Fullscreen, SelectSub, SelectAudio, AudioMix,
   AddSubFile, OpenFile, CloseVideo, Style, StyleLive, StyleDefault, SubDelay, SubVisible, Placement, SubLift,
   SubDim,  // v: 0..1, how much of the subtitle shows (a panel over it dims it)
-  WinMin, WinMax, WinClose, WinPin, WinDragBegin, WinDragEnd, Preview, Speed, SaveFrame, UiScale, Ambient, AmbientStrength,
+  WinMin, WinMax, WinClose, WinPin, WinDragBegin, Preview, Speed, SaveFrame, UiScale, Ambient, AmbientStrength,
   OpenFrameFolder, OpenLinkedIn, OpenGitHub, OpenEmail, OpenLicenses, FileInfo, ControlsFree, Update, Loop, SubEdit,
   Language,  // v: -1 automatic, else i18n::Lang
   NextEpisode, PreviousInQueue, CancelNext, QueueAdd, QueueFolder, QueuePlay, QueueRemove, QueueMove, QueueReorder, QueueClear,
@@ -137,7 +151,13 @@ enum class PA {
   MiniSubSize,       // v: 0, 1, 2 (the film's mini player's subtitles)
   AddAudioFile,      // a film: an audio file of its own (a dub, a commentary) joins its tracks
   SkipPart,          // v: where the part's skip lands (s): past the opening, the credits...
-  HomeCovers         // v: 1 the home's recents with their pictures, 0 a list of words
+  HomeCovers,        // v: 1 the home's recents with their pictures, 0 a list of words
+  // (1.4.2) the subtitle's sync
+  SubSyncMode,       // v: 1 auto (and this film now), 0 manual: a click (or Enter) on the line's word
+  SubSyncNow,        // the `a` key: this film's subtitle now
+  SubSyncUndo,       // the notice's "desfazer": the delay from before
+  SubSyncCancel,     // Esc on the line while it listens
+  SubSyncLook        // the subtitle menu opened with "sincronia automática" on: a track never checked is checked now (and seen at work)
 };
 struct PlayAction { PA a; double v = 0; int64_t id = 0; };
 
@@ -169,18 +189,20 @@ class PlayView {
   // the approved bar scale as far as the window width and each panel's height allow
   void set_base_scale(double b) { base_s_ = b; }
   double panel_s() const {
-    if (base_s_ <= 0 || base_s_ >= s_) return s_;
+    // (1.4.2) mid-drag, the scale the window will have when the edge is let go
+    const double ss = in.sizing_s > 0 ? in.sizing_s : s_, bs = in.sizing_s > 0 ? in.sizing_base : base_s_;
+    if (bs <= 0 || bs >= ss) return ss;
     // Portrait controls already have the approved size. Keep their menus at that size too;
     // averaging with the landscape scale made the More sheet one half-step too small.
     const double fit = std::floor(w_ * 0.80 / 230.0 * 2) / 2;
-    return std::max(1.0, std::min(s_, std::max(base_s_, fit)));
+    return std::max(1.0, std::min(ss, std::max(bs, fit)));
   }
+
   void changed(double now);   // App updated `in`
   void reset(double now);     // new file
   void begin_viewport_transition(double now, bool instant = false);
   void end_viewport_transition(double now);
   bool viewport_hidden() const { return viewport_transition_ && viewport_vis_.v <= 0; }
-  void glide_next_resize() { glide_ = true; }  // the next resize animates the dock instead of jumping
   bool tick(double now, double dt);
   std::vector<PlayAction> take_actions() { auto a = std::move(acts_); acts_.clear(); return a; }
 
@@ -206,8 +228,14 @@ class PlayView {
   void resume_notice(double at, double now);
   // the home's "configurações": this view's own Settings panel, alone, rising from that line (the
   // home draws its panel layers over itself; back and Esc close it, there is no "..." under it)
-  void open_settings_over_home(const Rect& anchor, double now);
-  void move_over_home(const Rect& anchor);
+  // beside: the panel opens to the right of the line (its middle on the line's), not rising from
+  // it ("mostrar na tela inicial" off: the line sits in the list's column, 25/11, Biel)
+  // column (1.4.2, Biel 26/11): the home's column of the eyes and its two lines, with the list
+  // beside it. Settings then opens beside that column (its middle on the column's), the rows on
+  // the left and the picture on the right, over the list (the home dims it); a window without that
+  // room has it rise from the line
+  void open_settings_over_home(const Rect& anchor, double now, bool beside = false, const Rect& column = {});
+  void move_over_home(const Rect& anchor, bool beside = false, const Rect& column = {});
   bool over_home() const { return anchored_ && panel_ != Panel::None; }
   Rect over_home_rect() const { return over_home() ? panel_rect() : Rect{}; }  // (where it stands over the home)
   bool over_home_hit(int x, int y) const { return over_home() && panel_rect().contains(x, y); }
@@ -220,6 +248,13 @@ class PlayView {
   void next_notice(const std::string& label, double now, bool counting = false);
   static constexpr double kNextCount = 10;  // the seconds the line counts (the notice shows from there)
   void toast_folder(const std::string& text, double now);
+  // a notice with an action after a divider: `action` in words, or (empty) the undo arrow
+  void toast_action(const std::string& text, const std::string& action, double now);
+  static constexpr int kListRows = 10;  // the subtitles' and chapters' lists: rows in view at most
+  // "manual" <-> "auto": the old word's letters go in kTagOut, the new one's come in kTagIn (just
+  // after), each letter kTagStagger after the one before
+  static constexpr double kTagOut = 0.16, kTagIn = 0.30, kTagStagger = 0.025;
+  static constexpr double kShimmer = 1.6;  // listening: the seconds the light takes through the word "auto"
   // the sound changed language: its name turns over letter by letter, like a departures board
   void announce_audio(double now);
   void activity(double now);
@@ -289,6 +324,7 @@ class PlayView {
   bool music_list_beside() const;     // Centre: the album's list open in the right half
   double centre_words_gap() const;
   Rect subtitle_rect() const { return sub_rect(); }  // where the subtitle sits on screen (client px)
+  void toggle_sync_mode();
   void toggle_loop(double now);
   void begin_sub_edit(double now);  // a subtitle drag starts: pause + grey, controls step aside
   bool dragging() const;  // a button is held on a control
@@ -341,7 +377,8 @@ class PlayView {
     R_LANGUAGE, R_LANG_OPT, R_REMOTE, R_QUEUE, R_MUSIC_LOOK, R_MUSIC_COLOR, R_KEYS, R_COVER_TILT,
     R_VOLUME, R_MUTE, R_OVF_LOOP, R_OVF_CC, R_OVF_AUDIO, R_MINI, R_SMOOTH, R_TOOLS, R_INTERFACE,
     R_SETTINGS, R_BACK_SETTINGS, R_PREVIEW, R_SUB_PICK, R_SUB_SIZE, R_ADD_AUDIO, R_CHAPTERS, R_CHAPTER, R_CHAPTERS_ON,
-    R_VIDEO_SET, R_MUSIC_SET, R_HOME_COVERS
+    R_VIDEO_SET, R_MUSIC_SET, R_HOME_COVERS,
+    R_SUB_SYNC_AUTO  // (1.4.2) "sincronia automática": on, the Cue keeps the timing; off, the delay's row
   };
   struct Row {
     RK k;
@@ -359,6 +396,8 @@ class PlayView {
     std::vector<const char*> seg_icons;  // a small icon before each segment's words (optional)
     bool icons_only = false;  // a compact control at the row's end; the row's words name the choice
     const char* icon = nullptr;
+    std::string tag;  // a stepper's small word before its minus (the sync's "auto")
+    bool tag_on = false;  // the tag lit (the sync's "auto": the automatic keeps it)
     // layout (panel-local physical px)
     Rect r;
     std::string display_label;
@@ -428,7 +467,6 @@ class PlayView {
   enum { SF_LOOP, SF_SHUFFLE, SF_CC, SF_MUTE, SF_COUNT };
   std::array<SwitchFx, SF_COUNT> sfx_{};
   bool step_switches(double dt);
-  int switch_of(int id) const { return id == B_LOOP ? SF_LOOP : id == B_SHUFFLE ? SF_SHUFFLE : id == B_CC ? SF_CC : id == B_VOL ? SF_MUTE : -1; }
   bool remaining_ = false;
   // the speed's number rolls when it changes (16/11): the old one leaves up (or down, going
   // slower), the new one comes from the other side; whole pixels of art, 0.18 s
@@ -462,6 +500,20 @@ class PlayView {
   // playback on the right). 1-3: the spectrum's wings step out, as in the mini player
   int cmode_ = 0;
   int micro_k_ = 1;  // Micro: how many times larger its playback is drawn
+  // the strip: how far previous and next stand from play's middle (art px), and whether it was
+  // laid out for the spectrum standing in the cover's place (framed smaller: see layout_dock)
+  double strip_beat_ = 44;
+  bool layout_strip_spec_ = false;
+  // the wide strip: the timeline between its two times (the length's right end, in the bar's art
+  // px), when the window has the room for it
+  bool strip_line_ = false;
+  double strip_t1_ = 0;
+  // (art px, Biel's drawing: the words to the time played, the time to the line, the line to the
+  // length, the length to previous' middle, the playback's beat, next's middle to the edge)
+  static constexpr double kStripWordsGap = 36, kStripLineIn = 26, kStripLineOut = 16, kStripToPrev = 41, kStripBeat = 49, kStripNextEdge = 61;
+  std::string layout_strip_words_;  // the song's words the strip was laid out for
+  bool strip_tag() const { int fw, fh; tip_frame_size(fw, fh); return card_ && cmode_ == 3 && fw <= 0 && tip_chapter_.empty(); }  // (its time tag: tip_size)
+  bool strip_spectrum() const { return in.cover_scene && !in.cover_art && !(in.card_art_show && in.card_art); }
   int card_mode_for() const;   // the composition the app's frame asks for now
   uint32_t layouts_ = 0;       // how many times the bar was laid out (tests: never again and again at rest)
   bool layout_fila_ = false;   // the tall window's queue was wanted when the bar was laid out
@@ -535,7 +587,6 @@ private:
   double slot_alpha(int id) const;
   bool in_bar(int id) const { return id >= 0 && id < B_COUNT && slots_[id].shown; }
   bool overflowed(int id) const { return (overflow_ >> id) & 1u; }
-  bool glide_ = false;
   bool viewport_transition_ = false;
   Fade viewport_vis_{1,1,.22,.11};  // in: with the rise spring; out: quick, before the zoom gets going
   double tl_near_ = 0;             // 0..1: the cursor approaches the timeline           // narrow window (portrait video): the dock recomposes
@@ -545,6 +596,8 @@ private:
   bool measuring_ = false;  // (big_width builds the pages to measure them: the update row as it rests)
   bool anchored_ = false;          // the panel opened from the home (see open_settings_over_home)
   Rect anchor_{};
+  bool anchor_beside_ = false;     // (see open_settings_over_home)
+  Rect column_{};                  // (see open_settings_over_home: w 0, none)
   Rect closing_rect_;              // a closing panel fades where it was
   int contact_k_ = 0;              // About's contact icons: the one the keyboard is on
   double queue_s_ = 2;  // the up-next panel's own scale (compacted in small windows)
@@ -585,6 +638,8 @@ private:
   struct Hot { int id; Rect r; };
   std::vector<Hot> hots_;
   Rect tl_;  // timeline track, dock-local
+  double tl_left_at_ = -1;  // (the mini player) when the hand last left the timeline
+  static constexpr double kTimelineBack = 0.5;  // back within this: the picture shown stays
   std::string shown_time_;
   int shown_tl_px_ = -1;
   bool drag_pending_ = false, dragging_dock_ = false;
@@ -757,7 +812,33 @@ private:
   bool next_counting_ = false;   // its line counts down to the next file
   int next_line_ = -1;           // that line's length as last staged
   bool toast_btn_ = false;       // has the folder button
+  std::string toast_btn_label_;  // the button's words (toast_action), else its picture
+  bool toast_btn_undo_ = false;  // the button is the undo arrow
+  bool toast_sync_ = false;      // the button undoes the subtitle's sync (toast_action)
+  // the sync's word as last drawn, and the one it is turning from (render_panel)
+  std::string tag_shown_, tag_from_;
+  Rgb tag_shown_ink_{}, tag_from_ink_{};
+  double tag_t0_ = -1;
+  double delay_t0_ = -1;      // the delay's row came in (the switch turned off with the menu open)
+  double delay_out_t0_ = -1;  // ... or is going (turned on): it closes up before it leaves the rows
+  static constexpr double kDelayRow = 0.3;  // its coming and going (s)
+  double delay_grow() const;  // 0..1: how open the delay's row is now
+  double row_units(const Row& r) const { return r.k == RK::Separator ? 5 : r.id == R_DELAY ? 18 * delay_grow() : 18; }
+  // (24/11, Biel) holding − or + on the delay: it repeats, faster the longer it is held, and the
+  // number ticks a pixel the way it moves at each step
+  int hold_dir_ = 0;            // -1, +1 while a delay button is held down
+  double hold_t0_ = -1, hold_next_ = -1;
+  int hold_steps_ = 0;
+  double tick_t0_ = -1;         // the number's last step (its little move runs from it)
+  int tick_dir_ = 0;
+  static constexpr double kTickLen = 0.12;
+  void delay_step(int dir, double now);
+  void delay_reset(double now);
+  // the delay's way back to zero: a small arrow before its minus, there once it moved (fading in)
+  bool reset_shown_ = false;
+  double reset_t0_ = -10;
   bool toast_hot_ = false;       // the cursor is on that button
+  bool toast_over_ = false;  // the pointer on the notice (anywhere on it): it stays while it is there
   double toast_alpha_ = 0;
   Rect toast_rect_, toast_btn_rect_;  // window coords / toast-local
   bool toast_hit(int x, int y, bool* on_btn) const;
@@ -860,12 +941,27 @@ private:
   // the picture on top, beside the rows, then the rows closing up, and only then no picture
   int settings_stage_ = 0;
   bool settings_no_side_ = false;  // over the home, beside would cover the line (a short window): not beside
+  // (1.4.2, Biel 26/11) the picture's stages tried again without the rows' air, before the settings
+  // go on alone: a window a little shorter (under the air's threshold) kept its picture beside,
+  // and a menu being resized went beside, small, beside again, small
+  bool settings_breathless_ = false;
   double panel_fit_ = 0;             // > 0: a menu's scale stepped down so it fits whole (see layout_rows)
   bool panel_fit_wanted() const;
   double panel_draw_s() const;       // the open menu's scale: panel_s(), or smaller to fit
   int panel_room_h() const;
+  bool settings_over_list() const;
+  int home_room_h() const;
+  int column_x() const;            // where Settings starts beside the home's column
+  int column_fit_x() const;        // (the same, for what fits there: steady as the eyes change size)
+  bool beside_column(int w) const;  // a panel this wide fits there
+  int across_room_w(double s) const; // the width the sheet across may take
+  double home_s() const;
+  Rect home_chrome() const;
   void settings_stage(int stage);  // sets the four flags for a stage
   void settings_restart();         // decided afresh: the first stage for the examples' choice
+  bool settings_across() const;    // over the home with its list: the stages beside first (kHomeStages)
+  int settings_next(int stage) const;
+  int settings_first() const;
   bool lang_from_settings_ = false;  // the language list was opened from Settings (back goes there)
   void settings_demo_track(double now);
   void render_preview(Canvas& c, const Rect& box, double s, bool tall = false);  // tall: beside the rows, the whole column

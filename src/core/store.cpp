@@ -99,6 +99,57 @@ static std::string style_json(const SubStyle& s) {
   return b;
 }
 
+// one subtitle track's timing (RecentItem::syncs, SettingsStore::syncs_kept); false when unusable
+static bool read_sync(const JVal& e, TrackSync& ts) {
+  ts.track = e["t"].str();
+  if (ts.track.empty() || ts.track.size() > 2048) return false;
+  ts.delay = std::clamp(e["d"].num(0), -600.0, 600.0);
+  ts.speed = std::clamp(e["s"].num(1), 0.5, 2.0);
+  ts.how = (SyncHow)std::clamp(e["m"].integer(0), 0, 2);
+  ts.copy = e["c"].str();
+  if (ts.copy.size() > 2048) ts.copy.clear();
+  ts.print = e["p"].str();
+  if (ts.print.size() > 64) ts.print.clear();
+  ts.algo = std::clamp(e["a"].integer(0), -1, 1000);
+  ts.fails = std::clamp(e["f"].integer(0), 0, 1000);
+  ts.failed_at = std::max<int64_t>(0, e["fa"].integer<int64_t>(0));
+  ts.fail_ver = e["fv"].str();
+  if (ts.fail_ver.size() > 32) ts.fail_ver.clear();
+  ts.used = std::max<int64_t>(0, e["u"].integer<int64_t>(0));
+  return true;
+}
+
+static std::string sync_json(const TrackSync& ts) {
+  char b[160];
+  const double d = std::isfinite(ts.delay) ? std::clamp(ts.delay, -600.0, 600.0) : 0.0;
+  const double sp = std::isfinite(ts.speed) ? std::clamp(ts.speed, 0.5, 2.0) : 1.0;
+  std::snprintf(b, sizeof b, "{\"d\": %.3f, \"s\": %.6f, \"m\": %d, \"t\": ", d, sp, (int)ts.how);
+  std::string o = std::string(b) + json_quote(ts.track);
+  if (!ts.copy.empty()) o += ", \"c\": " + json_quote(ts.copy);
+  if (!ts.print.empty()) o += ", \"p\": " + json_quote(ts.print);
+  if (ts.algo != 0) o += ", \"a\": " + std::to_string(ts.algo);
+  if (ts.fails > 0) {
+    o += ", \"f\": " + std::to_string(ts.fails) + ", \"fa\": " + std::to_string((long long)ts.failed_at);
+    o += ", \"fv\": " + json_quote(ts.fail_ver);
+  }
+  if (ts.used > 0) o += ", \"u\": " + std::to_string((long long)ts.used);
+  return o + "}";
+}
+
+// a file's timings into the ones kept without its name (see SettingsStore::syncs_kept)
+static void fold_into(std::vector<TrackSync>& kept, const RecentItem& r, int64_t now) {
+  for (auto it = r.syncs.rbegin(); it != r.syncs.rend(); ++it) {
+    if (it->print.empty()) continue;  // (nothing to know it by again without the file's name)
+    TrackSync k = *it;
+    if (k.track.rfind("file:", 0) == 0) k.track = "file:";
+    else if (k.track.rfind("id:", 0) != 0) continue;
+    k.used = now;
+    kept.erase(std::remove_if(kept.begin(), kept.end(), [&](const TrackSync& e) { return e.track == k.track && e.print == k.print; }), kept.end());
+    kept.insert(kept.begin(), std::move(k));
+  }
+  if (kept.size() > SettingsStore::kKeptSyncs) kept.resize(SettingsStore::kKeptSyncs);
+}
+
 static void read_media(const JVal& r, RecentItem& it, const SubStyle& def) {
   it.path = r["path"].str();
   it.pos = std::clamp(r["pos"].num(0), 0.0, 1e9);
@@ -111,6 +162,15 @@ static void read_media(const JVal& r, RecentItem& it, const SubStyle& def) {
   it.aid_lang = r["alang"].str();
   it.sub_visible = r["subvis"].boolean(true);
   it.sub_delay = std::clamp(r["delay"].num(0), -600.0, 600.0);
+  it.ended = r["ended"].boolean(false);
+  // (1.4.2) each subtitle track's own timing
+  if (r["syncs"].t == JVal::Arr)
+    for (const JVal& e : r["syncs"].a) {
+      if (it.syncs.size() >= kTrackSyncs || e.t != JVal::Obj) break;
+      TrackSync ts;
+      if (!read_sync(e, ts) || it.sync_for(ts.track)) continue;
+      it.syncs.push_back(std::move(ts));
+    }
   it.artist = r["artist"].str();
   if (it.artist.size() > 200) it.artist.clear();
   it.chapters = std::clamp(r["chaps"].integer(0), 0, 10000);
@@ -141,8 +201,14 @@ bool SettingsStore::parse(const std::string& text) {
   // default of off, kept by the 1.3 test builds, does not carry over)
   settings_examples = pf["settings_hints"].boolean(true);
   home_covers = pf["home_covers"].boolean(true);
+  home_folder = pf["home_folder"].str();
+  home_folder_on = !home_folder.empty() && pf["home_folder_on"].boolean(false);
   mini_sub_size = std::clamp(pf["mini_sub_size"].integer(0), 0, 2);
   smooth_motion = pf["smooth_motion"].boolean(false);
+  sub_sync_auto = pf["sub_sync"].str("auto") != "manual";
+  sub_sync_streak = std::clamp(pf["sub_sync_streak"].integer(0), 0, 1000);
+  sub_sync_last_fail = pf["sub_sync_last_fail"].str();
+  if (sub_sync_last_fail.size() > 32) sub_sync_last_fail.clear();
   chapters = pf["chapters"].boolean(true);
   mini_pinned = pf["mini_pinned"].boolean(false);
   loop = pf["loop"].boolean(false);
@@ -209,6 +275,16 @@ bool SettingsStore::parse(const std::string& text) {
     if (it.path.empty()) continue;
     recents.push_back(it);
     if (recents.size() >= kMaxRecents) break;
+  }
+  // (1.4.2) the list hidden from the home ("show_recents": false). 1.4.2's first test builds wrote
+  // "keep_recents": false for their own switch, the list then set aside under "media" as it was:
+  // read as hidden, the list as it is
+  show_recents = pf["show_recents"].boolean(pf["keep_recents"].boolean(true));
+  syncs_kept.clear();
+  for (const JVal& e : j["syncs_kept"].a) {
+    if (syncs_kept.size() >= kKeptSyncs) break;
+    TrackSync ts;
+    if (e.t == JVal::Obj && read_sync(e, ts) && !ts.print.empty()) syncs_kept.push_back(std::move(ts));
   }
   load_status = schema < kSchema ? "migrated" : "ok";
   return true;
@@ -287,8 +363,16 @@ std::string SettingsStore::json() const {
   o += std::string("    \"cover_tilt\": ") + (cover_tilt ? "true" : "false") + ",\n";
   o += std::string("    \"settings_hints\": ") + (settings_examples ? "true" : "false") + ",\n";
   o += std::string("    \"home_covers\": ") + (home_covers ? "true" : "false") + ",\n";
+  if (!show_recents) o += "    \"show_recents\": false,\n";  // (written only when off: a 1.4.1 reading it is not bothered)
+  if (!home_folder.empty()) {
+    o += "    \"home_folder\": " + json_quote(home_folder) + ",\n";
+    o += std::string("    \"home_folder_on\": ") + (home_folder_on ? "true" : "false") + ",\n";
+  }
   o += "    \"mini_sub_size\": " + std::to_string(mini_sub_size) + ",\n";
   o += std::string("    \"smooth_motion\": ") + (smooth_motion ? "true" : "false") + ",\n";
+  o += std::string("    \"sub_sync\": ") + (sub_sync_auto ? "\"auto\"" : "\"manual\"") + ",\n";
+  if (sub_sync_streak > 0) o += "    \"sub_sync_streak\": " + std::to_string(sub_sync_streak) + ",\n";
+  if (!sub_sync_last_fail.empty()) o += "    \"sub_sync_last_fail\": " + json_quote(sub_sync_last_fail) + ",\n";
   o += std::string("    \"chapters\": ") + (chapters ? "true" : "false") + ",\n";
   o += std::string("    \"mini_pinned\": ") + (mini_pinned ? "true" : "false") + ",\n";
   o += std::string("    \"loop\": ") + (loop ? "true" : "false") + ",\n";
@@ -332,9 +416,10 @@ std::string SettingsStore::json() const {
        ", \"available\": " + json_quote(update_available) + ", \"skipped\": " + json_quote(update_skipped) + "}";
   o += "\n  },\n";
   // media
+  const std::vector<RecentItem>& media = recents;
   o += "  \"media\": [";
-  for (size_t i = 0; i < recents.size(); ++i) {
-    auto& r = recents[i];
+  for (size_t i = 0; i < media.size(); ++i) {
+    auto& r = media[i];
     // (not only the doors guard these: a non-finite number would be written as a bare nan/inf,
     // which the JSON reader rejects, taking every setting with it)
     const double pos = std::isfinite(r.pos) ? std::clamp(r.pos, 0.0, 1e9) : 0.0;
@@ -344,13 +429,27 @@ std::string SettingsStore::json() const {
     if (r.sid >= 0) o += ", \"sid\": " + std::to_string(r.sid) + ", \"slang\": " + json_quote(r.sid_lang);
     if (r.aid >= 0 || r.aid == -2) o += ", \"aid\": " + std::to_string(r.aid) + ", \"alang\": " + json_quote(r.aid_lang);
     if (!r.sub_visible) o += ", \"subvis\": false";
+    if (r.ended) o += ", \"ended\": true";
     if (std::fabs(r.sub_delay) > 0.001) { std::snprintf(b, sizeof b, ", \"delay\": %.3f", r.sub_delay); o += b; }
+    if (!r.syncs.empty()) {
+      o += ", \"syncs\": [";
+      for (size_t k = 0; k < r.syncs.size() && k < kTrackSyncs; ++k) o += (k ? ", " : "") + sync_json(r.syncs[k]);
+      o += "]";
+    }
     if (!r.artist.empty()) o += ", \"artist\": " + json_quote(r.artist);
     if (r.chapters > 0) o += ", \"chaps\": " + std::to_string(r.chapters) + ", \"chap\": " + std::to_string(r.chapter);
     if (r.has_style) o += ", \"style\": " + style_json(r.style);
     o += "}";
   }
-  o += recents.empty() ? "]\n}\n" : "\n  ]\n}\n";
+  o += media.empty() ? "]" : "\n  ]";
+  // the timings kept without a file's name
+  const std::vector<TrackSync>& kept = syncs_kept;
+  if (!kept.empty()) {
+    o += ",\n  \"syncs_kept\": [";
+    for (size_t k = 0; k < kept.size(); ++k) o += (k ? ",\n    " : "\n    ") + sync_json(kept[k]);
+    o += "\n  ]";
+  }
+  o += "\n}\n";
   return o;
 }
 
@@ -530,6 +629,25 @@ RecentItem* SettingsStore::find(const std::string& p) {
   return nullptr;
 }
 
+void SettingsStore::fold_syncs(const RecentItem& r, int64_t now) { fold_into(syncs_kept, r, now); }
+
+void SettingsStore::clear_recents(int64_t now) {
+  for (auto it = recents.rbegin(); it != recents.rend(); ++it) fold_syncs(*it, now);
+  recents.clear();
+}
+
+const TrackSync* SettingsStore::sync_like(const std::string& print, const std::string& key, const RecentItem* except) const {
+  if (print.empty() || key.empty()) return nullptr;
+  const bool own = key.rfind("id:", 0) == 0;
+  auto same = [&](const TrackSync& e) { return e.print == print && (own ? e.track == key : e.track.rfind("file:", 0) == 0); };
+  for (const RecentItem& q : recents) {
+    if (&q == except) continue;
+    for (const TrackSync& e : q.syncs) if (same(e)) return &e;
+  }
+  for (const TrackSync& e : syncs_kept) if (same(e)) return &e;
+  return nullptr;
+}
+
 RecentItem& SettingsStore::touch(const std::string& p, double dur, int64_t now) {
   std::string n = normalize_path(p);
   auto it = std::find_if(recents.begin(), recents.end(), [&](const RecentItem& r) { return normalize_path(r.path) == n; });
@@ -547,8 +665,10 @@ bool SettingsStore::set_position(const std::string& p, double pos, double dur) {
   if (!std::isfinite(pos)) return false;  // a broken engine sample must not reach state.json
   RecentItem* r = find(p);
   if (!r) return false;
+  const bool ended_before = r->ended;
+  if (pos >= 10) r->ended = false;  // (watched again: not "watched to its end" any more)
   double next_duration = dur > 0 && std::isfinite(dur) ? std::min(dur, 1e9) : r->dur;
-  if (r->pos == pos && r->dur == next_duration) return false;
+  if (r->pos == pos && r->dur == next_duration && r->ended == ended_before) return false;
   r->dur = next_duration;
   r->pos = pos;
   return true;

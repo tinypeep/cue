@@ -47,6 +47,46 @@ inline double home_shot_time(double resume, double dur) {
   return std::min(std::clamp(dur * 0.1, 5.0, 300.0), dur * 0.5);
 }
 
+// (1.4.2, Biel 26/11) A picture that shows nothing: black (a fade, the first frame) or one flat
+// colour (a title card's background). Such a picture is never kept: the stand-in stays.
+inline bool picture_shows_nothing(const std::vector<uint32_t>& px) {
+  if (px.empty()) return true;
+  int lo = 255, hi = 0;
+  double sum = 0;
+  for (size_t i = 0; i < px.size(); i += 3) {
+    const uint32_t v = px[i];
+    const int l = (int)(((v >> 16) & 255) * 3 + ((v >> 8) & 255) * 6 + (v & 255)) / 10;
+    lo = std::min(lo, l); hi = std::max(hi, l); sum += l;
+  }
+  const double avg = sum / ((px.size() + 2) / 3);
+  return hi - lo < 12 || avg < 5;
+}
+
+// (1.4.2, Biel 26/11) Where the home's picture of a film is tried again when the one taken shows
+// nothing. The helper takes the keyframe at or before the place asked, and a clip whose keyframes
+// fall every 5 s (a phone's, an export) gave its black first frame for the place 5 s in: the
+// picture was dropped, and the film kept the stand-in for good. Now a few other places, further
+// in: a quarter, the middle, three quarters (never one within 2 s of a place already tried, nor
+// past its last tenth). attempt 1, 2, 3...; -1 when there is none left. Unknown length: 10, 30
+// and 60 s after the first.
+inline double home_shot_retry_time(int attempt, double first, double dur) {
+  if (attempt < 1) return -1;
+  std::vector<double> tried{std::max(0.0, first)};
+  const double cand_known[] = {0.25, 0.5, 0.75};
+  const double cand_unknown[] = {10, 30, 60};
+  int n = 0;
+  for (int i = 0; i < 3; ++i) {
+    const double t = dur > 0 ? dur * cand_known[i] : std::max(0.0, first) + cand_unknown[i];
+    if (dur > 0 && t > dur * 0.9) continue;
+    bool close_by = false;
+    for (double u : tried) close_by = close_by || std::fabs(t - u) < 2.0;
+    if (close_by) continue;
+    tried.push_back(t);
+    if (++n == attempt) return t;
+  }
+  return -1;
+}
+
 inline bool is_book_name(std::string_view name) {
   const size_t dot = name.rfind('.');
   if (dot == std::string_view::npos) return false;

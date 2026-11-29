@@ -1,6 +1,7 @@
 // The subtitle tracks and a film's chapters scroll inside a bounded viewport; controls remain fixed.
 #include "play.h"
 #include <algorithm>
+#include <cmath>
 
 void PlayView::layout_sub_list() {
   cc_drag_=false;
@@ -11,7 +12,7 @@ void PlayView::layout_sub_list() {
     const Rect dock=dock_rect();
     const int top=in.fullscreen?0:chrome_room();
     const bool bar=dock.h>0&&(vis_.target>0||vis_.v>0);
-    int fixed=0;for(int i=0;i<(int)rows_.size();++i)if(rows_[i].id!=list_row()&&i>0)fixed+=rows_[i].k==RK::Separator?5:18;
+    int fixed=0;for(int i=0;i<(int)rows_.size();++i)if(rows_[i].id!=list_row()&&i>0)fixed+=(int)std::lround(row_units(rows_[i]));
     for(double sc=cc_scale_;sc>1;sc-=0.5) {
       const int room=(bar?std::max(dock.y-top,h_-dock.b()):h_-top)-(int)std::lround(12*sc);
       if((24+(panel_==Panel::CC?5:4)+fixed+2*18)*sc<=room) break;
@@ -21,7 +22,7 @@ void PlayView::layout_sub_list() {
   double s=cc_scale_;
   int width=210;
   for(const auto& row:rows_)if(row.id!=list_row()) {
-    int padding=row.k==RK::Stepper?85:row.k==RK::Toggle?48:38;
+    int padding=row.k==RK::Stepper?85+(row.tag.empty()?0:text_w(row.tag,1)+4):row.k==RK::Toggle?48:38;
     width=std::max(width,text_w(row.label,1)+padding);
   }
   // a chapter: its name, then where it starts (on the right, as the menus show a shortcut)
@@ -32,13 +33,16 @@ void PlayView::layout_sub_list() {
   for(int i=0;i<(int)rows_.size();++i)if(rows_[i].id==list_row()) {if(!cc_count_)cc_first_=i;++cc_count_;}
   cc_row_h_=std::max(1,(int)std::lround(18*s));
   double footer=(panel_==Panel::CC?5:4)*s;  // (16/11: as much air under the last line as above the first)
-  for(int i=cc_first_+cc_count_;i<(int)rows_.size();++i)footer+=(rows_[i].k==RK::Separator?5:18)*s;
-  double header=24*s,natural=header+cc_count_*cc_row_h_+footer;
+  for(int i=cc_first_+cc_count_;i<(int)rows_.size();++i)footer+=row_units(rows_[i])*s;
+  // (1.4.2) at most kListRows in view, the rest scrolls: in full screen a film with 32 subtitles
+  // made the menu almost as tall as the screen (Biel, 24/11)
+  double header=24*s,natural=header+std::min(cc_count_,kListRows)*cc_row_h_+footer;
   Rect dock=dock_rect();
   const int top=in.fullscreen?0:chrome_room();
   int room=std::max(dock.y-top,h_-dock.b())-12*s;
   int available=room>=std::min(150.0,natural/s)*s?room:h_-top-16*s;
-  ph_=std::max(1,(int)std::min(natural,(double)available));
+  // (rounded up: a row still opening left a fraction of a pixel short, and a scrollbar flashed)
+  ph_=std::max(1,(int)std::min(std::ceil(natural-1e-6),(double)available));
   cc_viewport_={2*s,header,pw_-4*s,std::max(0.,ph_-header-footer)};
   if(!rows_.empty()) {rows_[0].r={2*s,4*s,pw_-4*s,20*s};rows_[0].parts.clear();}
   for(int i=0;i<cc_count_;++i) {
@@ -48,12 +52,20 @@ void PlayView::layout_sub_list() {
   }
   double y=cc_viewport_.b();
   for(int i=cc_first_+cc_count_;i<(int)rows_.size();++i) {
-    auto& row=rows_[i];int rh=row.k==RK::Separator?5:18;
+    auto& row=rows_[i];double rh=row_units(row);
     row.r={2*s,y,pw_-4*s,rh*s};row.parts.clear();
     if(row.k==RK::Stepper) {
       int plus=row.r.r()-(int)std::lround(5*s)-(int)std::lround(7*s);  // (16/11: its plus ends with the switch and the arrows above)
       int minus=plus-3*s-text_w("+0.0s",s)-12*s;
       row.parts={{minus,y,9*s,row.r.h},{plus,y,9*s,row.r.h}};
+      // (24/11, Biel) the way back to zero: a small arrow just before the minus, once the delay
+      // moved (no row of its own under it); it fades in when it comes
+      if(row.id==R_DELAY) {
+        const bool moved=std::fabs(in.sub_delay)>0.0005;
+        if(moved&&!reset_shown_)reset_t0_=last_now_;
+        reset_shown_=moved;
+        if(moved)row.parts.push_back({minus-(int)std::lround(14*s),y,(int)std::lround(11*s),(int)std::lround(18*s)});  // (a little apart from the minus: not read as one sign)
+      }
     }
     y+=rh*s;
   }

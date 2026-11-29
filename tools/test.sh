@@ -16,11 +16,19 @@ for source in src/core/*.cpp src/ui/*.cpp installer/setup_ui.cpp; do
   g++ -std=c++20 -O2 -Wall -Wextra -c "$source" -o "$object"
   objects+=("$object")
 done
+# the subtitle sync's speech detector (libfvad, C)
+for source in third_party/libfvad/src/*.c third_party/libfvad/src/*/*.c; do
+  object="build/tests/obj/fvad_$(basename "${source%.c}").o"
+  gcc -O2 -Ithird_party/libfvad/include -c "$source" -o "$object"
+  objects+=("$object")
+done
 for source in tests/*_test.cpp; do
   [[ "$source" == tests/*_engine_test.cpp ]] && continue    # Windows only (real DLL)
   [[ "$source" == tests/ui_language_win_test.cpp ]] && continue  # Windows only (real language API)
   [[ "$source" == tests/recent_thumbs_win_test.cpp ]] && continue  # Windows only (WIC, the home's pictures on disk)
+  [[ "$source" == tests/open_with_win_test.cpp ]] && continue  # Windows only (the registry, redirected)
   [[ "$source" == tests/remote_path_win_test.cpp ]] && continue  # Windows only (reparse points, resolved handles)
+  [[ "$source" == tests/home_folder_win_test.cpp ]] && continue  # Windows only (the home's folder on a real disk)
   executable="build/tests/$(basename "${source%.cpp}")"
   g++ -std=c++20 -O2 "$source" "${objects[@]}" ${libs[@]+"${libs[@]}"} -o "$executable"
   "$executable"
@@ -36,6 +44,9 @@ case "$(uname -s)" in
       ${libs[@]+"${libs[@]}"} -lole32 -lshell32 -luuid -lwindowscodecs -ldwmapi -lshcore \
       -lcomdlg32 -lwinmm -ladvapi32 -luser32 -lgdi32 -o build/tests/remote_path_win_test.exe
     build/tests/remote_path_win_test.exe
+    g++ -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX tests/home_folder_win_test.cpp \
+      src/win/home_folder_win.cpp "${objects[@]}" ${libs[@]+"${libs[@]}"} -o build/tests/home_folder_win_test.exe
+    build/tests/home_folder_win_test.exe
     ;;
 esac
 

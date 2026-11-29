@@ -1,7 +1,8 @@
 // Windows only (Wine or a PC): the home list's pictures on disk. A frame from the helper is
 // checked, kept as a small JPEG (160 x 90 at most) named by a hash of its path, read back as its
 // picture (stale when older than the film's last opening), a black frame is never kept, and the
-// frames of entries that left the list are deleted.
+// frames of entries that left the list are deleted. (1.4.2) A file of the folder on the home never
+// opened: with "guardar recentes" off its frame is never written, and no picture Cue kept is read.
 #include <windows.h>
 
 #include <cassert>
@@ -89,6 +90,17 @@ int main() {
   again.keep_only({});
   Sleep(300);
   assert(!std::filesystem::exists(jpg));
+  // (1.4.2) Cue closing with "apagar histórico" still offering "desfazer": done at once, on the
+  // calling thread, before the worker is let go (the pictures stayed until the home was next shown)
+  again.save_frame(film, px, 512, 288);
+  delete wait_result(hwnd, msg);
+  again.save_frame(other, px, 512, 288);
+  delete wait_result(hwnd, msg);
+  assert(std::filesystem::exists(jpg) && std::filesystem::exists(dir / thumb_file_name(normalize_path(other))));
+  again.keep_only_now({other});
+  assert(!std::filesystem::exists(jpg) && std::filesystem::exists(dir / thumb_file_name(normalize_path(other))));
+  again.keep_only_now({});
+  assert(!std::filesystem::exists(dir / thumb_file_name(normalize_path(other))));
   // a frame older than the film's last opening is stale: the helper takes it again
   again.save_frame(film, px, 512, 288);
   delete wait_result(hwnd, msg);
@@ -143,6 +155,49 @@ int main() {
   assert(cn && cn->thumb && cn->thumb->cover);
   delete cn;
   sixth.stop();
+  // (1.4.2, "mostrar uma pasta") a file of the folder never opened, "guardar recentes" off: a frame
+  // the helper took is answered and never written; a picture Cue kept before (maybe where a film of
+  // the list set aside was left) is not read; with nothing in Windows' cache, none (the App asks
+  // the helper then). On: written, and read back as a folder's file
+  {
+    const std::string fresh = (root / "Chegou hoje.mkv").string();
+    { std::ofstream(fresh) << "x"; }
+    const auto fresh_jpg = dir / thumb_file_name(normalize_path(fresh));
+    RecentThumbs f;
+    f.start(hwnd, msg, dir);
+    f.save_frame(fresh, px, 512, 288, false, false);
+    RecentThumbResult* m = wait_result(hwnd, msg);
+    assert(m && m->frame && m->thumb && m->thumb->w == 160);
+    delete m;
+    Sleep(50);
+    assert(!std::filesystem::exists(fresh_jpg));
+    // the film's own picture (kept above) is not read for the folder with the recents off
+    RecentThumbs::Want off{film, false, 0, true, false};
+    f.want({off});
+    RecentThumbResult* n = wait_result(hwnd, msg);
+    assert(n && !n->thumb && !n->frame && !n->stale);
+    delete n;
+    // on: written, and read back
+    f.save_frame(fresh, px, 512, 288, false, true);
+    m = wait_result(hwnd, msg);
+    assert(m && m->thumb);
+    delete m;
+    Sleep(50);
+    assert(std::filesystem::exists(fresh_jpg));
+    RecentThumbs g;
+    g.start(hwnd, msg, dir);
+    RecentThumbs::Want on{fresh, false, 0, true, true};
+    g.want({on});
+    RecentThumbResult* k = wait_result(hwnd, msg);
+    assert(k && k->thumb && k->thumb->w == 160 && !k->stale);
+    delete k;
+    // pruned with the list when it leaves the home
+    g.keep_only({film});
+    Sleep(200);
+    assert(!std::filesystem::exists(fresh_jpg));
+    g.stop();
+    f.stop();
+  }
   // a file opening: pictures not yet read are put off (asked again later)
   fifth.want({{film, false, 0}});
   fifth.pause_loads();
@@ -151,5 +206,5 @@ int main() {
   again.stop();
   rt.stop();
   std::filesystem::remove_all(root);
-  std::printf("Recent thumbs (Windows): frames and covers kept as small JPEGs, read back (a cover not written again), black frames refused, pruned with the list passed\n");
+  std::printf("Recent thumbs (Windows): frames and covers kept as small JPEGs, read back (a cover not written again), black frames refused, pruned with the list, a folder's file never opened kept in memory only with the recents off passed\n");
 }

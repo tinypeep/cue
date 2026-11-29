@@ -222,9 +222,12 @@ int main() {
       continue;
     }
     if (m == MusicFrame::Centre) {
-      // the roomy compositions with the bar's background: the film's compact bar (the buttons
-      // over the timeline), centred low, with the list's count beside its icon
-      assert(!p.music_compact_ && !p.music_full_ && p.in_bar(B::B_FS) && p.dh_ == 38 * 2 && p.dw_ < 1300 * 6 / 10);
+      // the roomy compositions with the bar's background: the film's bar (the buttons over the
+      // timeline), centred low, with the list's count beside its icon; as wide as the cover with
+      // its wings, tip to tip (29/11: at the film's width it stood at its least and crowded)
+      const MusicScene& S = p.in.music_scene;
+      const double wings = (S.side + 2.0 * (S.wing_gap + S.wing_w)) * p.in.music_view.f;
+      assert(!p.music_compact_ && !p.music_full_ && p.in_bar(B::B_FS) && p.dh_ == 38 * 2 && std::abs(p.dw_ - wings) <= 2 * 2);
       assert(hot(p, B::B_TIMELINE).y > hot(p, B::B_PLAY).y && p.layout_badge_ == 1);
       assert(hot(p, B::B_QUEUE).r() <= hot(p, B::B_LOOP).x);
       // a long list ("99+"): the slot grows with it, nothing overlaps, at any width the bar keeps

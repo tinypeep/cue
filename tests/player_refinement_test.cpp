@@ -24,13 +24,15 @@ int main(){
  double p_small=portrait_scale(1,540,960,-1), p_med=portrait_scale(1.5,540,960,2), p_big=portrait_scale(3,540,960,1);
  assert(p_small>=1.0 && p_med>=p_small && p_big==2.5);  // (3, the window's own, then 15% off)
  assert(kCompactDockW*p_med<=540*0.8+1e-9);
- // squarish windows (1:1 video): the landscape dock, raised to fill a share of the width; a
- // 16:9 or 4:3 window is unchanged, and the dock always fits with room to spare
+ // squarish windows (1:1 video, and up to 1.15 taller than wide): the landscape dock, raised to
+ // fill a share of the width (1.4.2: up to 90%, a step bigger than before); a 16:9 or 4:3 window
+ // is unchanged, and the whole dock always fits
  assert(portrait_scale(2.5,1675,1675,2)==3.0 && portrait_scale(2.5,1675,942,2)==2.5 && portrait_scale(2.5,1600,1200,2)==2.5);
+ assert(portrait_scale(2.5,1687,1741,2)==3.0);  // (Biel's 1:1 video, 24/11 at 17:22: the bar about two thirds of the width, "B")
+ assert(kLandscapeDockW*portrait_scale(2.5,1687,1741,2)<=1687*0.70);
  for(int c:{-1,2,0,3})for(int w:{480,720,1080,1500,2160})for(double r:{0.8,0.9,1.0,1.1})for(double s0:{1.,1.5,2.,3.}){
    int h=(int)(w*r);double ps=portrait_scale(s0,w,h,c);
-   // (taller than wide: a vertical video, 15% off whatever set it, so it may go under s0)
-   assert((r>1 ? ps>=1 : ps>=s0) && ps<=s0+1.5 && (ps<=s0 || kLandscapeDockW*ps<=w*0.85));
+   assert(ps>=s0 && ps<=s0+1.5 && (ps<=s0 || kLandscapeDockW*ps<=w*0.90));
    assert(portrait_scale(s0,w,(int)(w*1.0),c)>=portrait_scale(s0,w,(int)(w*0.8),c));
  }
  std::filesystem::remove(path);std::filesystem::remove(path.string()+".bak");

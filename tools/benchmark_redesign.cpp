@@ -6,7 +6,9 @@
 // engine, GPU or compositor). Link against the portable objects of tools/test.sh:
 //   g++ -std=c++20 -O2 tools/benchmark_redesign.cpp build/tests/obj/*.o -o build/bench-redesign
 //   build/bench-redesign [frames] [only]
+#define private public
 #include "../src/ui/home.h"
+#undef private
 #include "../src/ui/news_view.h"
 #include "../src/ui/onboarding.h"
 #include "../src/ui/play.h"
@@ -70,17 +72,24 @@ static std::vector<HomeRow> rows() {
   return r;
 }
 
-enum class HomeCase { Covers, CoversHover, List, Swap };
+enum class HomeCase { Covers, CoversHover, List, Swap, Menu, Hidden, Folder };
 static Result home(int w, int h, double s, HomeCase hc, int frames) {
   HomeView v;
   v.covers = hc != HomeCase::List;
+  v.has_recents = true;
+  v.remote_available = true;
+  // (1.4.2) the list hidden ("mostrar na tela inicial" off), or a folder in the column
+  if (hc == HomeCase::Hidden) v.show_recents = false;
+  if (hc == HomeCase::Folder) { v.folder_name = "Filmes"; v.folder_on = true; }
   v.set_size(w, h, s);
-  v.set_rows(rows());
+  v.set_rows(hc == HomeCase::Hidden ? std::vector<HomeRow>{} : rows());
+  v.set_size(w, h, s);
   v.enter(0);
   Canvas c, scratch;
   double t = 0;
   for (int i = 0; i < 120; ++i) { t += 1.0 / 60; v.tick(t, 1.0 / 60); v.render(c, t); }
   if (hc == HomeCase::CoversHover) { const Rect r = v.row_rect(0); v.mouse_move(r.cx(), r.cy(), t); }
+  if (hc == HomeCase::Menu) { v.open_menu(false); for (int i = 0; i < 60; ++i) { t += 1.0 / 60; v.tick(t, 1.0 / 60); v.render(c, t); } }
   return measure(frames, [&](int i) {
     t += 1.0 / 60;
     if (hc == HomeCase::Swap && i % 30 == 0) {  // "mostrar imagens" on and off, again and again
@@ -155,9 +164,13 @@ static Result panel(int w, int h, double s, int which, int frames) {
 int main(int argc, char** argv) {
   const int frames = argc > 1 ? std::atoi(argv[1]) : 300;
   const char* only = argc > 2 ? argv[2] : "";
-  struct Size { int w, h; double s; } sizes[] = {{1920, 1080, 1.5}, {3840, 2160, 3}};
+  // (1.4.2) and the author's screen: 4K at 175%, the window maximized, "padrão" (4 px per art px)
+  struct Size { int w, h; double s; } sizes[] = {{1920, 1080, 1.5}, {3840, 2160, 3}, {3840, 2088, 4}};
   for (const auto& z : sizes) {
     auto want = [&](const char* n) { return !*only || std::strstr(n, only); };
+    if (want("home-menu")) report("home-menu", z.w, z.h, home(z.w, z.h, z.s, HomeCase::Menu, frames));
+    if (want("home-hidden")) report("home-hidden", z.w, z.h, home(z.w, z.h, z.s, HomeCase::Hidden, frames));
+    if (want("home-folder")) report("home-folder", z.w, z.h, home(z.w, z.h, z.s, HomeCase::Folder, frames));
     if (want("home-covers")) report("home-covers", z.w, z.h, home(z.w, z.h, z.s, HomeCase::Covers, frames));
     if (want("home-covers-hover")) report("home-covers-hover", z.w, z.h, home(z.w, z.h, z.s, HomeCase::CoversHover, frames));
     if (want("home-list")) report("home-list", z.w, z.h, home(z.w, z.h, z.s, HomeCase::List, frames));

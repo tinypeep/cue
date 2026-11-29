@@ -24,6 +24,7 @@ std::vector<std::wstring> folder_files(const std::wstring& dir, size_t max);
 // letter (the device, not the disk: never wakes it). False for the PC's own disks, the network, and
 // anything not on a drive letter.
 bool on_external_drive(const std::string& path);
+void forget_drive_kinds();  // a drive came or went (WM_DEVICECHANGE): each letter is asked again
 
 enum class DialogKind { Video, Subtitle, Audio };
 std::vector<std::string> open_file_dialog(HWND owner, DialogKind kind);
@@ -34,6 +35,9 @@ void show_in_folder(const std::wstring& file);  // Explorer opens its folder wit
 // usual places (Videos, Downloads, Desktop) wherever this person keeps them
 bool remote_path_allowed(const std::string& root, const std::string& path);
 std::string pick_folder_dialog(HWND owner);
+// (1.4.2, "mostrar na tela inicial" off) Windows' dialogs keep what was chosen in Windows' own recent
+// items (Quick Access) unless told not to: false tells them, for every dialog from now on
+void dialogs_add_to_recent(bool on);
 std::string folder_display_name(const std::string& path);
 std::vector<std::string> default_media_folders();  // Videos, Music, Downloads, Desktop ("" when unknown)
 bool register_open_with(std::string* err);  // HKCU only, never steals defaults

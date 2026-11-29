@@ -11,7 +11,9 @@ CXXFLAGS = -DCUE_OFFICIAL_BUILD=$(OFFICIAL) -DCUE_STORE_BUILD=$(STORE) -MMD -MP 
 LDFLAGS = -flto=2 -Wl,--gc-sections -municode -mwindows -static -static-libgcc -static-libstdc++ -s
 LIBS = -ldwmapi -lole32 -lshell32 -luuid -lshcore -lcomdlg32 -lwinmm -lwindowscodecs -lwinhttp -lbcrypt -lws2_32 -liphlpapi -lcrypt32
 SRC = $(wildcard src/core/*.cpp) $(wildcard src/ui/*.cpp) $(wildcard src/win/*.cpp)
-OBJ = $(patsubst src/%.cpp,build/obj/%.o,$(SRC)) build/obj/res.o
+# the speech detector of the subtitle sync (libfvad: WebRTC's, BSD-3-Clause, C)
+FVAD_SRC = $(wildcard third_party/libfvad/src/*.c) $(wildcard third_party/libfvad/src/*/*.c)
+OBJ = $(patsubst src/%.cpp,build/obj/%.o,$(SRC)) $(patsubst third_party/libfvad/src/%.c,build/obj/fvad/%.o,$(FVAD_SRC)) build/obj/res.o
 
 VERSION := $(shell sed -n 's/^\#define CUE_VERSION "\(.*\)"/\1/p' src/core/version.h)
 # The Store wants four parts, the last 0, even when the version has two (1.4 -> 1.4.0.0).
@@ -27,6 +29,13 @@ build/cue-preview-bench.exe: tools/preview_benchmark.cpp src/core/preview_protoc
 	@mkdir -p build
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX -municode -static -s $< -o $@
 
+# Optional console diagnostic: do a film's keyframes fall on its cuts? (the room's light, 27/11)
+keyframe-cuts: build/cue-cortes.exe
+
+build/cue-cortes.exe: tools/keyframe_cuts.cpp src/core/keyframe_index.h
+	@mkdir -p build
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DNOMINMAX -municode -static -s $< -o $@
+
 .PHONY: FORCE
 build/identity: FORCE
 	@mkdir -p build
@@ -37,6 +46,10 @@ $(OBJ) $(SETUP_OBJ): build/identity src/core/build_identity.h
 build/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/obj/fvad/%.o: third_party/libfvad/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -flto -ffunction-sections -fdata-sections -Ithird_party/libfvad/include -c $< -o $@
 
 build/obj/res.o: res/cue.rc res/cue.ico res/cue-audio.ico res/cue.manifest src/core/version.h build/identity
 	@mkdir -p $(dir $@)
@@ -49,6 +62,8 @@ build/Cue/Cue.exe: $(OBJ)
 	cp assets/fonts/*.ttf build/Cue/fonts/
 	mkdir -p build/Cue/licenses && cp assets/fonts/*.txt build/Cue/licenses/
 	cp third_party/fusion-pixel-font/OFL.txt build/Cue/licenses/FusionPixel-OFL.txt
+	cp third_party/libfvad/LICENSE build/Cue/licenses/libfvad-LICENSE.txt
+	cp third_party/libfvad/PATENTS build/Cue/licenses/libfvad-PATENTS.txt
 	cp docs/LICENSES.md build/Cue/LICENSES.md
 	cp docs/ASSETS.md build/Cue/ASSETS.md
 	cp docs/SECURITY.md build/Cue/SECURITY.md

@@ -92,6 +92,32 @@ int main() {
   assert(home_shot_time(9, 5) == 2.5);      // a place past a length that changed: inside it
   for (double d = 0.1; d < 7200; d *= 1.37) assert(home_shot_time(0, d) < d);
   std::cout << "Recents view: the home's picture of a film inside it (where it was left, a tenth in, never past the middle) passed\n";
+  // (1.4.2, Biel 26/11) a picture that shows nothing, and the places tried after one
+  {
+    std::vector<uint32_t> black(160 * 90, 0xFF000000u), grey(160 * 90, 0xFF808080u), scene(160 * 90, 0xFF101010u);
+    for (size_t i = 0; i < scene.size(); i += 7) scene[i] = 0xFFC0A080u;
+    assert(picture_shows_nothing(black));
+    assert(picture_shows_nothing(grey));     // one flat colour (a title card's background)
+    assert(picture_shows_nothing({}));
+    assert(!picture_shows_nothing(scene));   // a dark scene with something in it is a picture
+    // the 1125 clips: 32.7 s, keyframes every 5 s, asked at 5 s and given the black first frame
+    const double d = 32.67, first = home_shot_time(-1, d);
+    assert(first == 5);
+    const double a = home_shot_retry_time(1, first, d), b = home_shot_retry_time(2, first, d), c = home_shot_retry_time(3, first, d);
+    assert(a > 8 && a < 8.2 && b > 16 && b < 16.5 && c > 24 && c < 24.6);
+    assert(home_shot_retry_time(4, first, d) == -1);
+    assert(home_shot_retry_time(0, first, d) == -1);
+    // a place near one already tried is skipped (left at the middle: the middle is not tried again)
+    assert(home_shot_retry_time(1, 1800, 3600) == 900 && home_shot_retry_time(2, 1800, 3600) == 2700);
+    assert(home_shot_retry_time(3, 1800, 3600) == -1);
+    // short clips stay inside (never past their last tenth) and give up when nothing is left
+    for (double len = 0.5; len < 20; len += 0.37)
+      for (int k = 1; k <= 3; ++k) { const double t = home_shot_retry_time(k, home_shot_time(-1, len), len); assert(t == -1 || (t >= 0 && t <= len * 0.9)); }
+    assert(home_shot_retry_time(1, 1.5, 3) == -1);  // a 3 s clip: nothing 2 s from its middle inside it
+    // unknown length: further in from the first place
+    assert(home_shot_retry_time(1, 30, 0) == 40 && home_shot_retry_time(2, 30, 0) == 60 && home_shot_retry_time(3, 30, 0) == 90);
+  }
+  std::cout << "Recents view: a black picture is none, and a film's picture is tried again further in (a quarter, the middle, three quarters) passed\n";
   std::cout << "Recents view: shows grouped under their latest episode, titles without extensions, audio, caps and spans passed\n";
   std::cout << "Recents view: kinds (film, episode, song, long listen, book), how long ago, picture names, titles without technical brackets or the artist in front passed\n";
 }

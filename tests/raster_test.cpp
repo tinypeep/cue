@@ -89,6 +89,38 @@ int main(){
      }
      assert(dst.px == want.px);
    }
+   // (1.4.2) the same picture laid over at a fraction (a light or a picture fading): four pixels
+   // at a time too, always the one-pixel reference's pixels, at every alpha the canvas can take
+   // (and a source of every alpha and channel, premultiplied or not)
+   {
+     Canvas any; any.resize(64, 16);
+     for (size_t i = 0; i < any.px.size(); ++i) {
+       const uint32_t a = (uint32_t)(i * 37 % 256), r = (uint32_t)(i * 101 % 256), g = (uint32_t)(i * 53 % 256), b = (uint32_t)(i * 199 % 256);
+       any.px[i] = i % 5 == 3 ? a << 24 | r << 16 | g << 8 | b                                       // anything
+                              : a << 24 | std::min(r, a) << 16 | std::min(g, a) << 8 | std::min(b, a);  // premultiplied
+       if (i % 11 == 0) any.px[i] = 0;
+     }
+     for (const Canvas* pic : {&src, &any})
+       for (int A = 1; A < 255; ++A) for (int ox : {-3, 0, 1, 2}) for (int clip : {0, 1}) {
+         Canvas dst; dst.resize(70, 20);
+         for (size_t i = 0; i < dst.px.size(); ++i) dst.px[i] = (uint32_t)(i * 2654435761u) | (i % 3 ? 0xFF000000u : 0u);
+         Canvas want = dst;
+         if (clip) dst.set_clip({7, 2, 33, 9});
+         dst.blit(*pic, ox, 3, A / 255.0);
+         for (int y = 0; y < pic->h; ++y) for (int x = 0; x < pic->w; ++x) {
+           const int X = ox + x, Y = 3 + y;
+           if (X < 0 || X >= want.w || Y < 0 || Y >= want.h) continue;
+           if (clip && (X < 7 || X >= 40 || Y < 2 || Y >= 11)) continue;
+           const uint32_t v = pic->px[(size_t)y * pic->w + x];
+           if (!v) continue;
+           auto ch = [&](int sh) { return ((((v >> sh) & 255) * (uint32_t)A + 127) / 255) << sh; };
+           const uint32_t q = ch(24) | ch(16) | ch(8) | ch(0);
+           uint32_t& d = want.px[(size_t)Y * want.w + X];
+           if (q >> 24) d = blend_over_for_tests(q, d);
+         }
+         assert(dst.px == want.px);
+       }
+   }
    // and an opaque fill or clear of any width and alignment: the colour, nothing else
    for (int x0 = 0; x0 < 9; ++x0) for (int n = 0; n < 41; ++n) {
      Canvas f; f.resize(60, 2);
@@ -127,5 +159,5 @@ int main(){
    }
    assert(!dl(x0 + sw / 2, y0 + t) && !dl(x0 + sw / 2, y0 + sh - 1 - t) && !dl(x0 + sw - 1 - t, y0 + sh / 2));
  }
- std::printf("Raster: pixel spans match individual cells at integer/half scales, clipping and alpha passed; borders and switches even at half scales; blits four at a time; fast source-over equals the reference for %llu source/destination pairs\n", checked);
+ std::printf("Raster: pixel spans match individual cells at integer/half scales, clipping and alpha passed; borders and switches even at half scales; blits four at a time (also at a fraction); fast source-over equals the reference for %llu source/destination pairs\n", checked);
 }
