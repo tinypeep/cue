@@ -254,6 +254,13 @@ int main() {
       assert(n.rfind("sub-sync-copy-", 0) != 0 && !copy_trusted(n));
       assert(n.find_first_of("\\/:") == std::string::npos);
     }
+    for (const char* n : {"sub-sync-4242-133700000000000000.tmp.a.pcm", "sub-sync-4242-133700000000000000.tmp.b.pcm",
+                          "sub-sync-4242-133700000000000000.tmp.part"})
+      assert(scratch_leftover_name(n));
+    for (const char* n : {"sub-sync-4242-133700000000000000.tmp", "sub-sync-4242-1337.tmp", "sub-sync-.tmp.part",
+                          "sub-sync-4242-.tmp.part", "sub-sync-4242-1337.tmp.txt", "sub-sync-copy-0123456789abcdef.srt",
+                          "sub-sync.tmp.a.pcm", "state.json", ""})
+      assert(!scratch_leftover_name(n));
     // a corrected copy's rotation never takes them, nor they a copy
     std::vector<FoundCopy> found = {{"C:\\d\\sub-sync-copy-0123456789abcdef.srt", 10, 1}};
     assert(copies_to_delete(found, {"C:\\d\\sub-sync-copy-0123456789abcdef.srt"}).empty());
@@ -264,7 +271,7 @@ int main() {
     // the helper's files are the same names: its samples from kScratchSamples, the app's answer from kScratch
     assert(c.find("scratch_ + widen(subsync::kScratchSamples[i ? 1 : 0])") != std::string::npos);
     assert(c.find("L\".a.pcm\"") == std::string::npos && c.find("L\".b.pcm\"") == std::string::npos);
-    assert(c.find("folder_ + L\"\\\\\" + widen(subsync::kScratch)") != std::string::npos);
+    assert(c.find("folder_ + L\"\\\\sub-sync\" + process_file_suffix() + L\".tmp\"") != std::string::npos);
     // the helper holds the lock before its first scratch file and to its end (declared before the
     // engine: let go after the engine deleted its samples and after the answer is written)
     const size_t held = c.find("subsync_scratch::Lock scratch;"), took = c.find("!scratch.take(subsync_scratch::kHelperWait)) return 4;");
@@ -280,7 +287,8 @@ int main() {
     // the lock: never waits in the tidy (a helper at work keeps its files), deletes only those names
     const size_t fn = lock.find("inline int clear_leftovers(");
     assert(fn != std::string::npos && lock.find("if (!lock.take(0)) return 0;", fn) != std::string::npos);
-    assert(lock.find("subsync::scratch_leftovers()", fn) != std::string::npos);
+    assert(lock.find("subsync::scratch_leftovers()", fn) != std::string::npos &&
+           lock.find("subsync::scratch_leftover_name(name)", fn) != std::string::npos);
     assert(lock.find("DeleteFileW", fn) != std::string::npos && lock.find("DeleteFileW") > fn);
     assert(lock.find("RemoveDirectory") == std::string::npos && lock.find("remove_all") == std::string::npos);
     assert(lock.find("WAIT_ABANDONED") != std::string::npos && lock.find("L\"Local\\\\") != std::string::npos);
