@@ -555,5 +555,14 @@
   "survey.answer": "antworten",
   "survey.no": "nein danke",
   "tip.shuffle": "Zufall",
-  "tip.shuffle_on": "Zufall an"
+  "tip.shuffle_on": "Zufall an",
+  "news.title_2": "brandaktuell",
+  "news.title_3": "gerade erst erschienen",
+  "news.title_4": "frisch aus der Presse",
+  "news.title_5": "das Interessanteste",
+  "news.title_6": "genau jetzt",
+  "news.title_7": "wir haben den Rhythmus gefunden",
+  "news.title_8": "lernt die Neuerscheinung kennen",
+  "news.title_9": "gute Reise",
+  "news.title_10": "auf volle Lautstärke"
 }

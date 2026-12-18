@@ -556,5 +556,14 @@
   "survey.answer": "responder",
   "survey.no": "no, gracias",
   "tip.shuffle": "aleatorio",
-  "tip.shuffle_on": "aleatorio: activado"
+  "tip.shuffle_on": "aleatorio: activado",
+  "news.title_2": "recién salido del horno",
+  "news.title_3": "acaba de salir",
+  "news.title_4": "a la última",
+  "news.title_5": "todo lo más interesante",
+  "news.title_6": "ahora mismo",
+  "news.title_7": "hemos cogido el ritmo",
+  "news.title_8": "os presentamos la novedad",
+  "news.title_9": "¡buen viaje!",
+  "news.title_10": "a todo volumen"
 }

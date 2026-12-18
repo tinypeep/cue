@@ -556,5 +556,14 @@
   "survey.answer": "answer",
   "survey.no": "no thanks",
   "tip.shuffle": "shuffle",
-  "tip.shuffle_on": "shuffle: on"
+  "tip.shuffle_on": "shuffle: on",
+  "news.title_2": "hot off the press",
+  "news.title_3": "just released",
+  "news.title_4": "brand new",
+  "news.title_5": "all the best stuff",
+  "news.title_6": "right now",
+  "news.title_7": "we've got the groove",
+  "news.title_8": "check out the new release",
+  "news.title_9": "enjoy the ride",
+  "news.title_10": "turn it up full volume"
 }
