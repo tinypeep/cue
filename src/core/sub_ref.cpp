@@ -547,8 +547,9 @@ bool read_mp4(File& f, std::vector<Track>& out, ReadStats* stats, bool with_text
     std::vector<uint64_t> chunks;
     if (m.find(sd, ss, "stco", a, b2)) { const uint64_t n = m.u(a + 4, 4); for (uint64_t i = 0; i < n && 8 + i * 4 + 4 <= b2; ++i) chunks.push_back(m.u(a + 8 + i * 4, 4)); }
     else if (m.find(sd, ss, "co64", a, b2)) { const uint64_t n = m.u(a + 4, 4); for (uint64_t i = 0; i < n && 8 + i * 8 + 8 <= b2; ++i) chunks.push_back(m.u(a + 8 + i * 8, 8)); }
-    if (m.find(sd, ss, "stsc", a, b2)) {
-      const uint64_t n = m.u(a + 4, 4);
+    if (m.find(sd, ss, "stsc", a, b2) && b2 >= 8) {
+      const uint64_t entries = (b2 - 8) / 12;
+      const uint64_t n = std::min<uint64_t>(m.u(a + 4, 4), entries);
       size_t sample = 0;
       for (uint64_t i = 0; i < n; ++i) {
         const uint64_t first = m.u(a + 8 + i * 12, 4), per = m.u(a + 12 + i * 12, 4);
