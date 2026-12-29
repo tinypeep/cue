@@ -295,7 +295,8 @@ int main(){
     p.in.next_title.clear();p.changed(t);settle(p,t,60);p.compose(t);assert(!p.layers[PlayView::L_NEXT].visible);
     // music's bar rests like a film's once the pointer is still (a song with its scene)
     p.in.cover_scene=true;p.in.next_title.clear();p.changed(t);settle(p,t,60*3);assert(!p.dock_visible());
-    p.mouse_move(200,200,t);p.mouse_move(260,260,t);settle(p,t,20);assert(p.dock_visible());
+    p.mouse_move(200,200,t);p.mouse_move(260,260,t);settle(p,t,20);assert(!p.dock_visible());
+    Rect dr=p.dock_rect();p.mouse_move(dr.x+dr.w/2,dr.y+dr.h/2,t);settle(p,t,20);assert(p.dock_visible());
     // the look control is three icons; the row names the look that is on
     p.right_click(640,300,t);settle(p,t);
     for(auto& r:p.rows_)if(r.id==PlayView::R_MUSIC_LOOK)assert(r.icons_only&&r.parts.size()==3&&r.parts[0].w<=20*1+1);

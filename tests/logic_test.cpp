@@ -25,7 +25,10 @@ int main() {
   run(pv, t, 2.6);
   CHECK(!pv.dock_visible());                       // mouse still for 2 s: only video
   pv.mouse_move(10, 10, t); run(pv, t, 0.3);
-  CHECK(pv.dock_visible());                        // movement brings it back
+  CHECK(pv.top_visible());                         // the top band brings only the window's controls
+  CHECK(!pv.dock_visible());
+  pv.mouse_move(W / 2, H - 2, t); run(pv, t, 0.3);
+  CHECK(pv.dock_visible());                        // the dock's band brings it back
   // drag the dock by its empty background toward the top: it snaps to top center
   auto& D = pv.layers[PlayView::L_DOCK];
   int gx = D.x + 70 * s, gy = D.y + 3 * s;          // empty strip on the dock background
@@ -187,10 +190,12 @@ int main() {
     std::vector<PlayAction> a3;
     for (auto& a : v.take_actions()) if (a.a != PA::SubLift) a3.push_back(a);
     CHECK(a3.size() == 3 && a3[0].a == PA::TogglePause && a3[1].a == PA::SeekRel && a3[2].a == PA::Speed && a3[2].v == 1.25);
-    // a twitch of the mouse does not bring it back; a real move does
+    // a twitch of the mouse does not bring it back; entering the dock's band does
     v.mouse_move(W / 3 + 1, H / 3, tt); run(v, tt, 0.2);
     CHECK(!v.dock_visible());
     v.mouse_move(W / 3 + 40, H / 3, tt); run(v, tt, 0.3);
+    CHECK(!v.dock_visible());
+    v.mouse_move(W / 2, H - 2, tt); run(v, tt, 0.3);
     CHECK(v.dock_visible());
   }
   // settings: v1 files migrate, a corrupt file falls back to the backup

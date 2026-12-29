@@ -77,7 +77,7 @@ int main() {
     assert(s.find("set_poll(play_pace(true));", play) < s.find("return 0;", s.find("set_poll(play_pace(true));", play)));
     assert(s.find("set_poll(play_pace(false));", play) < s.find("case WM_MOUSEMOVE:", play));
     const std::string pace_fn = body(s, "UINT App::play_pace(bool hidden) const {");
-    for (const char* k : {"play_.dock_visible()", "atmo_moving_", "remote_preview_pending()", "preview_.busy", "!first_frame_", "anim_on_"})
+    for (const char* k : {"play_.controls_visible()", "atmo_moving_", "remote_preview_pending()", "preview_.busy", "!first_frame_", "anim_on_"})
       assert(pace_fn.find(k) != std::string::npos);
     // what is drawn counts, not the invisible borders; Cue on top or cloaked by itself is in view
     const std::string under = body(s, "bool App::under_active_window() const {");

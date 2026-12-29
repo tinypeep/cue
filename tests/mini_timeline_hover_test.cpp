@@ -33,6 +33,7 @@ int main() {
     assert(tl.w > 0 && play.w > 0);
     const int line_y = d.y + p.tl_.y, mid_x = d.x + tl.x + tl.w / 2;
     auto at = [&](int x, int y) { t += 0.05; p.mouse_move(x, y, t); return p.hover_; };
+    auto run = [&](double secs) { for (int i = 0; i < (int)(secs * 60); ++i) { t += 1. / 60; p.tick(t, 1. / 60); } };
     // coming from the picture: the line answers 3 art px above and below it (it used to end there)
     assert(at(mid_x, d.y - 20) != PlayView::B_TIMELINE);
     assert(at(mid_x, line_y + (int)std::lround(5 * scale)) == PlayView::B_TIMELINE);
@@ -53,15 +54,22 @@ int main() {
     assert(at(mid_x, d.y - (int)std::lround(40 * scale)) != PlayView::B_TIMELINE);
     // back within half a second: the picture shown stays; later, an empty card again
     at(mid_x, line_y);
+    run(0.08);
+    at(mid_x + 1, line_y);
+    assert(p.hover_ == PlayView::B_TIMELINE);
     p.set_thumb(std::vector<uint32_t>(16 * 9, 0xFF336699u), 16, 9, 100);
     assert(!p.thumb_.px.empty());
     at(mid_x, d.y - (int)std::lround(40 * scale));
     t += 0.2;
     at(mid_x, line_y);
+    run(0.08);
+    at(mid_x + 1, line_y);
     assert(p.hover_ == PlayView::B_TIMELINE && !p.thumb_.px.empty());
     at(mid_x, d.y - (int)std::lround(40 * scale));
     t += 0.7;
     at(mid_x, line_y);
+    run(0.08);
+    at(mid_x + 1, line_y);
     assert(p.hover_ == PlayView::B_TIMELINE && p.thumb_.px.empty());
     checks += 14;
   }

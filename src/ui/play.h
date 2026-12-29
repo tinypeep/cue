@@ -359,6 +359,11 @@ class PlayView {
   void announce_audio(double now);
   void activity(double now);
   double last_activity() const { return last_activity_; }
+  double last_top_activity() const { return last_top_activity_; }
+  double last_pointer_activity() const { return std::max(last_activity_, last_move_); }
+  bool controls_hovered() const { return over_dock_ || over_top_; }
+  bool controls_visible() const { return vis_.target > 0 || vis_.v > 0 || top_on_ || chrome.vis.v > 0 || back_vis_.v > 0; }
+  bool top_visible() const { return top_on_; }
   uint64_t dock_signature() const { return dock_revision_; }
   int cursor_kind() const;  // 0 arrow, 1 link, 2 open hand (subtitle), 3 closed hand (dragging it)
   void flash(const std::string& text, double now);  // tiny centred feedback ("+15", "1.25×")
@@ -559,6 +564,20 @@ class PlayView {
   Spring px_{17, 0.86, 0.3}, py_{17, 0.86, 0.3};
   Fade vis_{0, 0, tok::dock_in, tok::dock_out};
   double last_activity_ = -10;
+  double last_move_ = -10;
+  // Region-based controls: the top band reveals window chrome and the back arrow, the dock's
+  // resting band reveals playback, and leaving either hides it at once.
+  bool over_dock_ = false, over_top_ = false;
+  bool top_on_ = false;
+  double last_top_activity_ = -10;
+  bool dock_pinned() const;
+  bool top_hold() const;
+  bool in_top_zone(int x, int y) const;
+  bool in_dock_zone(int x, int y) const;
+  void update_pointer_regions(bool in_top, bool in_dock, double now);
+  void hide_dock_now();
+  void hide_top_now();
+  void cover_left();
   int hover_ = B_NONE, focus_ = B_NONE;
   bool kb_ = false;
   bool dock_dirty_ = true;

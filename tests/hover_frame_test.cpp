@@ -42,11 +42,14 @@ int main() {
   const uint64_t old_epoch = p.preview_epoch();
   assert(p.show_thumb(std::vector<uint32_t>(32, 0xFFFF0000u), 8, 4, 12.2, old_epoch));
   p.take_actions();
-  // Leave and re-enter BEFORE another animation tick, at the identical timestamp.
+  // Leaving the dock's band hides it at once and ends the preview.
   p.mouse_move(tx, ty - 100, t);
-  assert(!p.preview_active());
+  assert(!p.preview_active() && !p.dock_visible());
   assert(!p.show_thumb(std::vector<uint32_t>(32, 0xFF00FF00u), 8, 4, 20, old_epoch));
+  // Re-entering raises the bar; a fresh hover has a new epoch and no old pixels.
   p.mouse_move(tx, ty, t);
+  for (int i = 0; i < 12; ++i) { t += 1/60.; p.tick(t, 1/60.); }
+  p.mouse_move(tx + 1, ty, t);
   assert(p.preview_epoch() != old_epoch && p.thumb_.px.empty());
   const auto actions = p.take_actions();
   assert(std::any_of(actions.begin(), actions.end(), [](const auto& a) { return a.a == PA::Preview; }));
@@ -55,7 +58,10 @@ int main() {
   const uint64_t current = p.preview_epoch();
   assert(p.show_thumb(std::vector<uint32_t>(32, 0xFF0000FFu), 8, 4, 80.4, current));
   p.pointer_left();
+  assert(!p.dock_visible());
   p.mouse_move(tx + 30, ty, t);
+  for (int i = 0; i < 12; ++i) { t += 1/60.; p.tick(t, 1/60.); }
+  p.mouse_move(tx + 31, ty, t);
   assert(p.thumb_.px.empty() && p.preview_epoch() != current);
   t += 1/60.; p.tick(t,1/60.);
   assert(p.tip_ts_ != fmt_time(80.4));  // waiting UI uses the new destination, with no old picture
@@ -81,6 +87,8 @@ int main() {
   // A NEW hover retains the card's dimensions, but absolutely none of its old pixels.
   p.pointer_left();
   p.mouse_move(tx + 60, ty, t);
+  for (int i = 0; i < 12; ++i) { t += 1/60.; p.tick(t, 1/60.); }
+  p.mouse_move(tx + 61, ty, t);
   t += 1/60.; p.tick(t,1/60.);
   assert(p.preview_epoch() != epoch && p.thumb_.px.empty());
   const Canvas& waiting = p.layers[PlayView::L_TIP].c;

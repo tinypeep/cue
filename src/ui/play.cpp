@@ -5802,7 +5802,7 @@ void PlayView::compose(double now) {
     Layer& WL = layers[L_WIN];
     chrome.s = s;
     chrome.micro = card_ && cmode_ == 2;  // (Micro: the pin and close; full screen stands where the back arrow does)
-    chrome.vis.target = (vis_.target > 0 && !in.fullscreen && !sub_drag_) ? 1 : 0;
+    chrome.vis.target = (top_on_ && !in.fullscreen && !sub_drag_) ? 1 : 0;
     if (chrome.vis.v > 0) {
       Rect a = chrome.area(w_);
       std::string sig = std::to_string(a.x) + "|" + std::to_string((int)(chrome.vis.v * 255)) + "|" +
@@ -6659,7 +6659,78 @@ void PlayView::changed(double now) {
   }
 }
 
-void PlayView::activity(double now) { last_activity_ = now; vis_.target = 1; still_x_ = -1; }
+void PlayView::activity(double now) {
+  last_activity_ = now;
+  last_top_activity_ = now;
+  vis_.target = 1;
+  top_on_ = true;
+  still_x_ = -1;
+}
+
+bool PlayView::in_top_zone(int x, int y) const {
+  if (x < 0 || y < 0 || x >= w_ || y >= h_) return false;
+  const int bottom = std::max(chrome_rect().b(), back_rect().b()) + (int)std::lround(6 * s_);
+  return y <= bottom;
+}
+
+bool PlayView::in_dock_zone(int x, int y) const {
+  if (dw_ <= 0 || dh_ <= 0 || x < 0 || y < 0 || x >= w_ || y >= h_) return false;
+  const int x0 = (int)std::lround(px_.target), y0 = (int)std::lround(py_.target);
+  Rect d{x0, y0, dw_, dh_};
+  const int m = (int)std::lround(8 * s_);
+  const int cy = d.y + d.h / 2;
+  if (cy >= h_ * 3 / 4) return y >= d.y - m;
+  if (cy <= h_ / 4) return y <= d.b() + m;
+  return d.grow(m).contains(x, y);
+}
+
+void PlayView::hide_dock_now() {
+  vis_.target = 0;
+  vis_.v = 0;
+  rise_.snap(5);
+  if (hover_ != B_NONE) { hover_ = B_NONE; dock_dirty_ = true; }
+}
+
+void PlayView::hide_top_now() {
+  top_on_ = false;
+  chrome.vis.target = 0;
+  chrome.vis.v = 0;
+  chrome.hot = WindowChrome::None;
+  chrome.hov.fill(0);
+  chrome_sig_.clear();
+  back_vis_.target = 0;
+  back_vis_.v = 0;
+  back_hot_ = false;
+  back_hov_ = 0;
+  back_sig_.clear();
+}
+
+void PlayView::update_pointer_regions(bool in_top, bool in_dock, double now) {
+  const bool was_top = over_top_, was_dock = over_dock_;
+  over_top_ = in_top;
+  over_dock_ = in_dock;
+  if (in_dock && !was_dock) {
+    still_x_ = -1;
+    if (!in_top && !top_hold()) hide_top_now();
+    vis_.target = 1;
+    last_activity_ = now;
+  } else if (!in_dock && was_dock) {
+    if (!dock_pinned()) {
+      if (hover_ == B_TIMELINE) tl_left_at_ = now;
+      hide_dock_now();
+    }
+  }
+  if (in_top && !was_top) {
+    still_x_ = -1;
+    if (!in_dock && !dock_pinned()) hide_dock_now();
+    top_on_ = true;
+    last_top_activity_ = now;
+  } else if (!in_top && was_top) {
+    back_hot_ = false;
+    chrome.hot = WindowChrome::None;
+    if (!top_hold()) hide_top_now();
+  }
+}
 
 int PlayView::cursor_kind() const {
   if (link_hot_ && music_link_.w > 0) return 1;
@@ -6808,11 +6879,21 @@ void PlayView::toggle_loop(double now) {
   dock_dirty_ = true;
 }
 
-bool PlayView::pinned() const {
+bool PlayView::dock_pinned() const {
   // music hides its bar like a film; only a song without a picture keeps it (nothing else to see)
   // (stacked music keeps it: the bar is part of the composition, under the cover's words)
-  return (in.audio_only && !in.cover_scene) || stack_ || (card_ && cmode_ != 2) || in.ended || scrubbing_ || vol_drag_ || dragging_dock_ || drag_pending_ || sub_drag_ || panel_ != Panel::None ||
-         slider_row_ >= 0 || hover_ != B_NONE || kb_ || back_hot_;
+  return (in.audio_only && !in.cover_scene) || stack_ || (card_ && cmode_ != 2) || in.ended ||
+         scrubbing_ || vol_drag_ || dragging_dock_ || drag_pending_ || sub_drag_ || panel_ != Panel::None ||
+         slider_row_ >= 0 || kb_ || press_ != P_NONE || win_drag_ || cc_drag_ ||
+         (panel_ == Panel::Queue && queue_view_.held());
+}
+
+bool PlayView::top_hold() const {
+  return dock_pinned() || back_hot_ || chrome.hot != WindowChrome::None;
+}
+
+bool PlayView::pinned() const {
+  return dock_pinned() || over_dock_ || hover_ != B_NONE;
 }
 
 void PlayView::toast(const std::string& t, const char* icon, double now, bool icon_after) {
@@ -7438,7 +7519,7 @@ bool PlayView::tick(double now, double dt) {
     dock_dirty_ = true;
     moving = true;
   }
-  if (!in.cover_scene && cov_hot_) pointer_left();
+  if (!in.cover_scene && cov_hot_) cover_left();
   moving |= cov_rx_.step(dt);
   moving |= cov_ry_.step(dt);
   if (double k = hover_step(cov_k_, cov_hot_, dt); k != cov_k_) { cov_k_ = k; moving = true; }
@@ -7602,6 +7683,8 @@ bool PlayView::tick(double now, double dt) {
     vis_.target = 0;
   }
   if (pinned()) vis_.target = 1;
+  if (!top_hold() && !over_top_ && now - last_top_activity_ > tok::dock_idle) top_on_ = false;
+  if (top_hold() || over_top_) top_on_ = true;
   if (iris_ == 2) {
     moving = true;
     if (reduce_motion() || now - iris_t0_ >= kIrisDur) { iris_ = 0; activity(now); }  // then the dock rises in
@@ -7670,7 +7753,7 @@ bool PlayView::tick(double now, double dt) {
   }
   if ((toast_hot_ || (toast_over_ && toast_resume_)) && now - toast_t0_ > 0.14) toast_t0_ = now - 0.14;  // stays while the cursor is on it
   bool toast_live = !toast_text_.empty() && now - toast_t0_ < toast_hold_ + 0.5;
-  back_vis_.target = (vis_.target > 0 && iris_ == 0 && !sub_drag_ && !pic_solo_) ? 1 : 0;
+  back_vis_.target = (top_on_ && iris_ == 0 && !sub_drag_ && !pic_solo_) ? 1 : 0;
   moving |= back_vis_.step(dt);
   {
     double v = hover_step(back_hov_, back_hot_ && back_vis_.target > 0, dt);
@@ -7840,20 +7923,37 @@ void PlayView::cover_hover(int x, int y) {
 // Only the buttons: the timeline's preview still waits for a real move, and the bar's ground
 // coming under a resting pointer does not hold the bar up by itself.
 void PlayView::rehover(double now) {
-  if (mx_ < 0 || kb_ || vis_.target <= 0 || viewport_transition_ || dragging() || panel_ == Panel::Queue ||
-      toast_hot_ || skip_hot_ || back_hot_ || hover_ == B_TIMELINE)
+  if (mx_ < 0 || kb_ || viewport_transition_ || dragging() || panel_ == Panel::Queue ||
+      toast_hot_ || skip_hot_)
     return;
+  const int pr = hit_panel(mx_, my_, nullptr);
+  if (over_top_ && top_on_) {
+    const bool on_toast = toast_hit(mx_, my_, nullptr);
+    const bool on_skip = !on_toast && pr == -1 && skip_hit(mx_, my_);
+    if (!on_toast && !on_skip && pr == -1 && back_hit(mx_, my_)) {
+      back_hot_ = true;
+      chrome.hot = WindowChrome::None;
+      if (hover_ != B_NONE) { hover_ = B_NONE; dock_dirty_ = true; }
+      return;
+    }
+    back_hot_ = false;
+    if (!over_dock_) {
+      chrome.hot = (!on_toast && !on_skip && pr == -1) ? chrome.hit(mx_, my_, w_) : WindowChrome::None;
+      if (hover_ != B_NONE) { hover_ = B_NONE; dock_dirty_ = true; }
+      return;
+    }
+  }
+  if (vis_.target <= 0 || hover_ == B_TIMELINE) return;
   // (1.5, 12/12) the back arrow too (Biel's PC: it took two clicks with the mouse resting on it).
   // The move that brings the controls in lands on it while it is still away, so it was not hot;
   // the controls left under the still hand, and the first click only brought them back. As it
   // comes in under the pointer it is hot, and holds the controls as a hovered button does
-  if (hit_panel(mx_, my_, nullptr) == -1 && !toast_hit(mx_, my_, nullptr) && !skip_hit(mx_, my_) && back_hit(mx_, my_)) {
+  if (!over_top_ && pr == -1 && !toast_hit(mx_, my_, nullptr) && !skip_hit(mx_, my_) && back_hit(mx_, my_)) {
     back_hot_ = true;
     if (hover_ != B_NONE) { hover_ = B_NONE; dock_dirty_ = true; }
     chrome.hot = WindowChrome::None;
     return;
   }
-  const int pr = hit_panel(mx_, my_, nullptr);
   int b = pr == -1 ? hit_dock(mx_, my_) : B_NONE;
   if (b == B_TIMELINE) b = B_NONE;
   if (b == B_DOCKBG && hover_ == B_NONE) return;
@@ -7864,7 +7964,7 @@ void PlayView::rehover(double now) {
   if (b != B_NONE) chrome.hot = WindowChrome::None;
 }
 
-void PlayView::pointer_left() {
+void PlayView::cover_left() {
   cov_hot_ = false; cov_rx_.target = cov_ry_.target = 0;
   toast_over_ = false;  // (a notice the pointer left through the window's edge is not held by it)
   if (toast_hot_) { toast_hot_ = false; toast_dirty_ = true; }
@@ -7872,6 +7972,15 @@ void PlayView::pointer_left() {
   // (1.5, 13/12) the list's rows too: one stayed lit (with its "x") after the pointer left the
   // window straight from it, and Delete then took that row
   if (panel_ == Panel::Queue) { queue_view_.leave(); panel_dirty_ = true; }
+}
+
+void PlayView::pointer_left() {
+  cover_left();
+  over_top_ = over_dock_ = false;
+  back_hot_ = false;
+  chrome.hot = WindowChrome::None;
+  if (!dock_pinned()) hide_dock_now();
+  if (!top_hold()) hide_top_now();
 }
 
 // the bar under the pointer while it is dragged; with Shift held, its centre stays on the
@@ -7920,11 +8029,15 @@ void PlayView::mouse_move(int x, int y, double now) {
   bool moved = x != mx_ || y != my_;
   mx_ = x; my_ = y;
   if (!moved) return;
+  last_move_ = now;
   cover_hover(x, y);
   if (bool lh = music_link_.w > 0 && music_link_.contains(x, y); lh != link_hot_) { link_hot_ = lh; music_key_.clear(); }
   fila_hot_ = panel_ == Panel::None ? fila_row_at(x, y) : -1;  // (tall: the queue's row under the pointer)
+  const bool in_top = in_top_zone(x, y);
+  const bool in_dock = in_dock_zone(x, y);
+  const bool entering = (in_top && !over_top_) || (in_dock && !over_dock_);
   // a sensor twitch must not bring the dock back: it takes a real move (3 px of art)
-  if (vis_.target == 0 && !dragging() && still_x_ >= 0 &&
+  if (!entering && vis_.target == 0 && !dragging() && still_x_ >= 0 &&
       std::abs(x - still_x_) + std::abs(y - still_y_) < 3 * s_) {
     bool sh = panel_ == Panel::None && sub_draggable() && sub_hit(x, y);
     if (sh != sub_hover_) sub_hover_ = sh;
@@ -7932,7 +8045,7 @@ void PlayView::mouse_move(int x, int y, double now) {
   }
   still_x_ = -1;
   if (kb_) { kb_ = false; focus_ = B_NONE; pfocus_ = -1; dock_dirty_ = panel_dirty_ = true; }
-  activity(now);
+  update_pointer_regions(in_top, in_dock, now);
   if(panel_==Panel::Queue) {
     // (1.5, 12/12) the list draws again where it changes: a row dragged or its scrollbar held follow the
     // pointer at once; a row's hover comes and goes in its own tick (QueueView::tick). Every move of
@@ -8046,6 +8159,8 @@ void PlayView::mouse_move(int x, int y, double now) {
 void PlayView::mouse_down(int x, int y, double now) {
   if (viewport_transition_) return;
   mx_ = x; my_ = y;
+  over_top_ = in_top_zone(x, y);
+  over_dock_ = in_dock_zone(x, y);
   activity(now);
   int part = -1;
   swallow_up_ = false;
