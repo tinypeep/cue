@@ -6807,7 +6807,7 @@ UINT App::play_pace(bool hidden) const {
   poll_pace::Play q;
   q.minimized = poll_slow_ && !ambient_.leaving();
   q.paused = loaded_ && (play_.in.paused || eof_) && !pause_pending_;
-  q.controls_shown = !hidden && (play_.dock_visible() || play_.dragging() || play_.preview_hovering());
+  q.controls_shown = !hidden && (play_.controls_visible() || play_.dragging() || play_.preview_hovering());
   q.dragging = play_.dragging() || play_.dock_dragging() || in_sizemove_;
   q.animating = anim_on_ || geom_.on || fullscreen_transition_ || audio_switch_.stage || home_closing_ || mini_fx_.on;
   q.light_moving = atmo_moving_;
@@ -9021,7 +9021,8 @@ void App::update_cursor(double t) {
   RECT rc;
   GetClientRect(hwnd_, &rc);
   bool inside = PtInRect(&rc, p) && GetForegroundWindow() == hwnd_;
-  bool hide = mode_ == Mode::Play && inside && !in_sizemove_ && !play_.pinned() && t - play_.last_activity() > tok::dock_idle;
+  bool hide = mode_ == Mode::Play && inside && !in_sizemove_ && !play_.pinned() && !play_.controls_hovered() &&
+              t - play_.last_pointer_activity() > tok::dock_idle;
   int kind = mode_ == Mode::Play && inside ? play_.cursor_kind() : 0;
   if (hide != g_hide_cursor.load() || kind != g_cursor_kind.load()) {
     g_hide_cursor = hide;
@@ -9958,8 +9959,10 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if (inside && (p.x != last_cursor_.x || p.y != last_cursor_.y)) {
           on_play_mouse(p.x, p.y);  // fallback: moves normally arrive from the video window right away
-        } else if (play_.dock_visible() && !play_.pinned() && now() - play_.last_activity() > tok::dock_idle) {
-          ensure_anim();  // lets the dock notice 2 s of stillness and leave
+        } else if (!play_.pinned() && !play_.controls_hovered() &&
+                   ((play_.dock_visible() && now() - play_.last_activity() > tok::dock_idle) ||
+                    (play_.top_visible() && now() - play_.last_top_activity() > tok::dock_idle))) {
+          ensure_anim();  // lets the controls notice 2 s of stillness and leave
         }
         update_cursor(now());
         // A hover made during the opening reveal must work even if the cursor stops.

@@ -22,7 +22,7 @@ int main(){
   Rect th{};for(auto& h:p.hots_)if(h.id==PlayView::B_TIME)th=h.r;assert(th.w>0);
   auto clock=[&](const Layer& l,int scale,int y){std::vector<uint32_t> b;for(int yy=(y-5)*scale;yy<(y+5)*scale;++yy)for(int x=th.x;x<th.r();++x)b.push_back(l.c.px[yy*l.c.w+x]);return b;};
   auto before=clock(l,scale,y);
-  for(int i=0;i<2;++i){int x=l.x+th.cx(),yy=l.y+y*scale;p.mouse_move(x,yy,t);p.mouse_down(x,yy,t);p.mouse_up(x,yy,t);p.mouse_move(width*scale/2,100,t);settle(p,t);assert(p.take_actions().empty());assert(!p.in.paused&&p.in.time==30);assert((clock(l,scale,y)==before)==(i==1));}
+  for(int i=0;i<2;++i){int x=l.x+th.cx(),yy=l.y+y*scale;p.mouse_move(x,yy,t);p.mouse_down(x,yy,t);p.mouse_up(x,yy,t);p.mouse_move(width*scale/2,540*scale-1,t);settle(p,t);assert(p.take_actions().empty());assert(!p.in.paused&&p.in.time==30);assert((clock(l,scale,y)==before)==(i==1));}
   p.key("space",false,false,t);t+=.1;p.tick(t,.1);assert(p.in.paused&&p.layers[PlayView::L_FLASH].visible);auto actions=p.take_actions();assert(actions.size()==1&&actions[0].a==PA::TogglePause);
   p.key("space",false,false,t);t+=.1;p.tick(t,.1);assert(!p.in.paused&&p.layers[PlayView::L_FLASH].visible);
   if(width==240){

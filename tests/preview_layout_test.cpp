@@ -64,10 +64,12 @@ int main() {
           for (int y=0; y<fh; ++y) for (int x=0; x<image_w; ++x)
             assert(picture.px[(iy+y)*picture.w+ix+x] == pixels[((sh-ch)/2+y*ch/fh)*sw+(sw-cw)/2+x*cw/image_w]);
           hover(.9); bounds();
-          p.pointer_left(); hover(.9); bounds();
+          p.pointer_left(); hover(.9);
+          { Rect d = p.dock_rect(); p.mouse_move(d.x + p.tl_.x + p.tl_.w * .9 + 1, d.y + p.tl_.y, t); settle(p, t); }
+          bounds();
           assert(p.thumb_.px.empty() && p.layers[PlayView::L_TIP].c.h == card_h);
           // Moving the bar to the top still leaves the card entirely inside the window.
-          p.py_.snap(0); hover(.5); bounds();
+          p.py_.target = 0; p.py_.snap(0); hover(.5); bounds();
           // A music mini player shows time only and emits no frame requests.
           p.in.audio_only = true; p.take_actions(); hover(.6);
           p.tip_frame_size(fw,fh); assert(!fw && !fh);

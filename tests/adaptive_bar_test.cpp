@@ -200,6 +200,9 @@ int main() {
     { auto a = p.take_actions(); bool back = false; for (auto& x : a) back |= x.a == PA::MiniPlayer && x.v == 0; assert(back); }
     // the bar's empty places move the mini window like the picture does (a click there does nothing)
     {
+      Rect d0 = p.dock_rect();
+      p.mouse_move(d0.cx(), d0.cy(), t);
+      for (int i = 0; i < 15; ++i) { t += 1 / 60.0; p.tick(t, 1 / 60.0); }
       Rect d = p.dock_rect(); int gx = -1, gy = -1;
       for (int y = (int)d.y; y < d.y + d.h && gx < 0; y += 2) for (int x = (int)d.x; x < d.x + d.w; x += 2) if (p.hit_dock(x, y) == B::B_DOCKBG) { gx = x; gy = y; break; }
       assert(gx >= 0);
