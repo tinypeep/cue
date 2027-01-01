@@ -30,6 +30,7 @@
 #include "../core/colour_pace.h"
 #include "../core/poll_pace.h"
 #include "../core/episode_advance.h"
+#include "../core/new_year_snow.h"
 #include "../core/home_folder.h"
 #include "../core/queue.h"
 #include "../core/media_geometry.h"
@@ -375,6 +376,11 @@ class App {
   bool atmo_moving_ = false;
   std::vector<uint32_t> home_reach_old_;  // the eyes' corner before it is drawn again (what changed goes to Windows)
   uint64_t home_key_ = 0;  // the home's last whole frame (HomeView::eyes_only_key): later frames may redraw only the eyes  // the room's light or the accent still gliding to new colours
+  uint64_t home_base_key_ = 0, home_snow_key_ = 0;  // the base and seasonal-snow halves of that frame
+  struct SnowPatch { Rect r; std::vector<uint32_t> px; };  // the base pixels under one snow tile
+  std::vector<SnowPatch> home_snow_patches_;
+  double snow_checked_at_ = -1e9;  // the local date was last asked then (app time, s)
+  bool snow_active_ = false;       // on the home as of that asking (the choice and the date)
   void set_poll(UINT ms);
   void poll_fast();
   bool under_active_window() const;  // the home entirely covered by the window in front
@@ -661,6 +667,8 @@ class App {
   std::string song_slowest_what_;
   void watch_song_open(UINT m, WPARAM w, double t0);
   void set_home_covers(bool on);  // the subtitle's colours under a panel (PlayView::wanted_subtitle_dim)
+  void set_new_year_snow(bool on);
+  void refresh_new_year_snow(double t, bool force = false);  // the local date, re-asked at most every 30 s
   Rgb accent_target_{255, 255, 255};
   double accent_k_target_ = 0;
   double accent_want_ = -1, accent_req_t_ = -10;

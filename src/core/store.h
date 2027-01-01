@@ -28,6 +28,7 @@ struct SettingsStore {
   bool cover_tilt = true;      // the music's cover leans under the pointer
   int mini_sub_size = 0;  // the film mini player's subtitles: 0 as the full player's, 1 larger, 2 largest
   bool home_covers = true;  // the home's recent files with their pictures ("continuar" apart); off: a list of words
+  bool new_year_snow = true;  // the home's New Year snow (25 Dec - 7 Jan); a choice, on by default
   bool settings_examples = true;  // Settings shows each setting at work (a picture and a line); off: the settings alone
   bool mini_pinned = false;    // the mini player stays above other windows (the pin, chosen in it)
   bool auto_next = true;  // (1.5, GitHub #25) a film's next episode starts by itself at the end (music always goes on)

@@ -662,7 +662,7 @@ Rect HomeView::face_reach() const {
   return x1 > x0 && y1 > y0 ? Rect{x0, y0, x1 - x0, y1 - y0} : Rect{};
 }
 
-uint64_t HomeView::eyes_only_key(double now) const {
+uint64_t HomeView::eyes_only_base_key(double now) const {
   // anything else moving, or drawn from the clock rather than from state: a whole frame
   if (egg_ || !ghosts_.empty() || leave_t0_ > 0 || now - enter_t0_ < 0.45 || thumbs_fading(now) || clear_t0_ > now - 5 ||
       list_moving(now) || list_in(now) < 1 || iris_opening(now) || list_cover_.v > 0 || list_cover_.target > 0)
@@ -705,6 +705,150 @@ uint64_t HomeView::eyes_only_key(double now) const {
   for (Rgb c : {p.bg, p.fg, p.dim, p.faint, p.hover, p.pixel, p.edge}) mixin((uint64_t)c.r << 16 | (uint64_t)c.g << 8 | c.b);
   mixin(reduce_motion());
   return d ? d : 1;
+}
+
+uint64_t HomeView::eyes_only_key(double now) const {
+  const uint64_t base = eyes_only_base_key(now);
+  if (!base) return 0;
+  const uint64_t sk = new_year_snow_key(now);
+  if (!sk) return base;  // snow off: the key is what it always was
+  const uint64_t d = base ^ (sk + 0x9e3779b97f4a7c15ULL + (base << 6) + (base >> 2));
+  return d ? d : 1;
+}
+
+// ── New Year snow ─────────────────────────────────────────────────────
+// A quiet field over the home: a bounded count of hashed flakes (18..64 by
+// area), each a single art cell or a small plus, positions a pure function
+// of a clock quantized to 1/8 s. Between steps nothing moves, so a still
+// home costs no frames; a step touches only the flakes' own cells.
+namespace {
+constexpr double kSnowStep = 0.125;  // s: the field steps 8 times a second
+uint64_t snow_mix64(uint64_t x) {
+  x += 0x9e3779b97f4a7c15ULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+struct SnowFlakeDef { double x0, y0, speed, sway, phase, freq; bool big; };
+SnowFlakeDef snow_flake(int i) {
+  uint64_t h = snow_mix64((uint64_t)(i + 1) * 0x9e3779b97f4a7c15ULL ^ 0x4e59534e4f57494cULL);
+  auto frac = [&] { h = snow_mix64(h); return (double)(h >> 11) * (1.0 / 9007199254740992.0); };
+  SnowFlakeDef f;
+  f.x0 = frac(); f.y0 = frac();
+  f.speed = 10.0 + 14.0 * frac();       // art cells a second, falling
+  f.sway = 0.5 + 2.5 * frac();          // art cells of drift
+  f.phase = frac() * 6.283185307179586;
+  f.freq = 0.4 + 0.8 * frac();          // radians a second
+  f.big = frac() < 0.30;                // three in ten are a plus, the rest one cell
+  return f;
+}
+int snow_unit(double s) { return std::max(1, (int)std::lround(s)); }
+int snow_count_for(int w, int h, int u) {
+  const double aw = w / (double)u, ah = h / (double)u;
+  long n = std::lround(aw * ah / 5500.0);
+  if (n < 18) n = 18;
+  if (n > 64) n = 64;
+  return (int)n;
+}
+// the flake's cell (in art-cell coordinates) at quantized time tq
+void snow_cell(const SnowFlakeDef& f, double tq, double aw, double ah, int& ix, int& iy) {
+  double y = std::fmod(f.y0 * ah + f.speed * tq, ah);
+  if (y < 0) y += ah;
+  const double x = f.x0 * aw + f.sway * std::sin(f.phase + f.freq * tq);
+  ix = (int)std::floor(x + 0.5);
+  iy = (int)std::floor(y + 0.5);
+}
+}  // namespace
+
+bool HomeView::snow_visible(double now) const {
+  if (!new_year_snow || w <= 0 || h <= 0 || egg_ || gone_ || leave_t0_ > 0 || iris_opening(now)) return false;
+  double ca, fa;
+  fades(now, ca, fa);
+  return ca > 0.999 && fa > 0.999;
+}
+
+double HomeView::new_year_snow_time(double now) const {
+  if (reduce_motion()) return 0;  // a still field, never a moving one
+  if (snow_paused_) return snow_pause_elapsed_;
+  return std::max(0.0, now - snow_offset_);
+}
+
+void HomeView::set_new_year_snow_paused(bool paused, double now) {
+  if (paused == snow_paused_) return;
+  if (paused) {
+    snow_pause_elapsed_ = new_year_snow_time(now);
+    snow_paused_ = true;
+  } else {
+    snow_offset_ = now - snow_pause_elapsed_;
+    snow_paused_ = false;
+  }
+}
+
+int64_t HomeView::snow_step_at(double now) const {
+  return (int64_t)std::floor(new_year_snow_time(now) / kSnowStep + 1e-9);
+}
+
+uint64_t HomeView::new_year_snow_key(double now) const {
+  if (!snow_visible(now)) return 0;
+  uint64_t d = snow_mix64((uint64_t)w * 1000003ULL ^ (uint64_t)h);
+  d = snow_mix64(d ^ (uint64_t)snow_step_at(now));
+  d = snow_mix64(d ^ ((uint64_t)snow_unit(s) * 1315423911ULL));
+  d = snow_mix64(d ^ (uint64_t)snow_count_for(w, h, snow_unit(s)));
+  d ^= (uint64_t)(snow_paused_ ? 2 : 0) | (uint64_t)(reduce_motion() ? 4 : 0);
+  return d ? d : 1;
+}
+
+std::vector<Rect> HomeView::new_year_snow_tiles(double now) const {
+  if (!snow_visible(now)) return {};
+  const int u = snow_unit(s), tile = 8 * u;
+  const double aw = w / (double)u, ah = h / (double)u;
+  const double tq = (double)snow_step_at(now) * kSnowStep;
+  std::vector<uint64_t> cells;
+  const int n = snow_count_for(w, h, u);
+  for (int i = 0; i < n; ++i) {
+    const SnowFlakeDef f = snow_flake(i);
+    int ix, iy;
+    snow_cell(f, tq, aw, ah, ix, iy);
+    const int x0 = f.big ? ix - 1 : ix, x1 = f.big ? ix + 1 : ix;
+    const int y0 = f.big ? iy - 1 : iy, y1 = f.big ? iy + 1 : iy;
+    if ((x1 + 1) * u <= 0 || x0 * u >= w || (y1 + 1) * u <= 0 || y0 * u >= h) continue;
+    const int c0 = (int)std::floor((double)(x0 * u) / tile), c1 = (int)std::floor((double)((x1 + 1) * u - 1) / tile);
+    const int r0 = (int)std::floor((double)(y0 * u) / tile), r1 = (int)std::floor((double)((y1 + 1) * u - 1) / tile);
+    for (int r = r0; r <= r1; ++r)
+      for (int c = c0; c <= c1; ++c)
+        cells.push_back((uint64_t)(uint32_t)r << 32 | (uint32_t)c);
+  }
+  std::sort(cells.begin(), cells.end());
+  cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+  std::vector<Rect> out;
+  for (uint64_t k : cells) {
+    const int r = (int)(int32_t)(k >> 32), c = (int)(int32_t)k;
+    const int x0 = std::max(0, c * tile), y0 = std::max(0, r * tile);
+    const int x1 = std::min(w, (c + 1) * tile), y1 = std::min(h, (r + 1) * tile);
+    if (x1 > x0 && y1 > y0) out.push_back({x0, y0, x1 - x0, y1 - y0});
+  }
+  return out;
+}
+
+void HomeView::draw_new_year_snow(Canvas& c, double now) const {
+  if (!snow_visible(now)) return;
+  const Palette& p = P();
+  const int u = snow_unit(s);
+  const double aw = w / (double)u, ah = h / (double)u;
+  const double tq = (double)snow_step_at(now) * kSnowStep;
+  const int n = snow_count_for(w, h, u);
+  static const int kPlus[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  for (int i = 0; i < n; ++i) {
+    const SnowFlakeDef f = snow_flake(i);
+    int ix, iy;
+    snow_cell(f, tq, aw, ah, ix, iy);
+    const int px = ix * u, py = iy * u;
+    if (f.big) {
+      for (const auto& o : kPlus) c.fill(px + o[0] * u, py + o[1] * u, u, u, p.pixel, 0.9);
+    } else {
+      c.fill(px, py, u, u, p.fg, 0.75);
+    }
+  }
 }
 
 double HomeView::hov(int id) const {
@@ -1059,6 +1203,15 @@ bool HomeView::tick(double now, double dt) {
     double v = hover_step(hov_[k], active() == id, dt);
     if (v != hov_[k]) { hov_[k] = v; moving = true; }
   }
+  // the seasonal snow: moving only when its quantized step turns over (never
+  // while paused, reduced, or somewhere the field does not show)
+  if (snow_visible(now)) {
+    const int64_t st = snow_step_at(now);
+    if (!snow_tracked_ || st != snow_last_step_) { snow_last_step_ = st; snow_tracked_ = true; moving = true; }
+  } else {
+    snow_last_step_ = snow_step_at(now);
+    snow_tracked_ = true;
+  }
   return moving;
 }
 
@@ -1075,6 +1228,11 @@ double HomeView::next_event(double now) const {
       const double ph = std::fmod(now, 4.6);
       t = std::min(t, ph < 0.12 ? 0.12 - ph : 4.6 - ph);
     }
+  }
+  if (snow_visible(now) && !snow_paused_ && !reduce_motion()) {
+    const double tq = new_year_snow_time(now);
+    const double dt = (std::floor(tq / kSnowStep + 1e-9) + 1.0) * kSnowStep - tq;
+    if (dt > 0) t = std::min(t, dt);  // the next 1/8 s step
   }
   return std::max(0.0, t);
 }
@@ -1377,7 +1535,7 @@ void HomeView::draw_cont(Canvas& c, double ha, double now) const {
 }
 
 // ── render ──────────────────────────────────────────────────────────
-void HomeView::render(Canvas& c, double now) {
+void HomeView::render(Canvas& c, double now, bool with_new_year_snow) {
   const Palette& p = P();
   if (c.w != w || c.h != h) c.resize(w, h);
   c.clear(p.bg);
@@ -1628,5 +1786,6 @@ void HomeView::render(Canvas& c, double now) {
   if (fa > 0) face.render(c, fa);
   if (egg_ == 1) draw_snow(c, et);
   if (egg_ == 2) draw_hat(c, et);
+  if (with_new_year_snow) draw_new_year_snow(c, now);  // last, so the app can lay it over a base frame
   if (iris_opening(now)) iris_cover(c, iris_ease((now - iris_t0_) / kIrisOpen), std::max(1, (int)std::lround(3 * s)));
 }

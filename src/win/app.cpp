@@ -389,6 +389,7 @@ bool App::init(HINSTANCE inst, const std::vector<std::string>& args, int show) {
   apply_language(false);     // the saved choice, or Windows' display languages (read once)
   play_.in.controls_free = store_.controls_free;
   play_.in.settings_examples = store_.settings_examples;
+  play_.in.new_year_snow = store_.new_year_snow;
   play_.in.mini_sub_size = store_.mini_sub_size;
   play_.in.even_volume = store_.even_volume; play_.in.even_where = store_.even_where;  // (Settings over the home shows it too)
   play_.in.auto_next = store_.auto_next;
@@ -615,6 +616,7 @@ bool App::init(HINSTANCE inst, const std::vector<std::string>& args, int show) {
   // is made), so they come in with it instead of one by one over their stand-ins
   home_.covers = store_.home_covers;
   home_.show_recents = store_.show_recents;
+  refresh_new_year_snow(now(), true);  // the seasonal snow, if today is in its window
   dialogs_add_to_recent(store_.show_recents);
   // (1.4.2) a folder shown: read now, on its worker; the list waits for it too (at most kListHold)
   const bool folder_wait = pending_open_.empty() && !onboarding_ && home_folder_shown();
@@ -5497,6 +5499,30 @@ void App::set_home_covers(bool on) {
   ensure_anim();
 }
 
+// (New Year snow) the saved choice, taken with the local date: re-asked at
+// most every 30 s of app time, so a window kept open over midnight turns.
+void App::refresh_new_year_snow(double t, bool force) {
+  if (!force && t - snow_checked_at_ < 30) return;
+  snow_checked_at_ = t;
+  const bool active = store_.new_year_snow && new_year_snow::active((int64_t)std::time(nullptr));
+  snow_active_ = active;
+  if (home_.new_year_snow == active) return;
+  home_.new_year_snow = active;
+  home_key_ = home_base_key_ = home_snow_key_ = 0;
+  home_snow_patches_.clear();
+  home_paint_at_ = -1;
+}
+
+void App::set_new_year_snow(bool on) {
+  play_.in.new_year_snow = on;
+  if (store_.new_year_snow == on) return;
+  store_.new_year_snow = on;
+  save_state();
+  refresh_new_year_snow(now(), true);
+  home_paint_at_ = -1;
+  ensure_anim();
+}
+
 // The ··· menu's "mostrar na tela inicial" (1.4.2): only whether the home shows the list. Cue keeps
 // everything in any case (Biel, 25/11). Off, a folder chosen takes the column by itself (✓ on it);
 // on again, the column shows what it showed before. The menu stays open, so it can be turned back
@@ -6349,6 +6375,7 @@ void App::run_actions() {
         break;
       case PA::ChaptersOn: store_.chapters = play_.in.chapters_on = a.v > 0.5; save_state(); apply_chapters(); break;
       case PA::HomeCovers: set_home_covers(a.v > 0.5); play_.in.home_covers = store_.home_covers; ensure_anim(); break;
+      case PA::NewYearSnow: set_new_year_snow(a.v > 0.5); play_.in.new_year_snow = store_.new_year_snow; ensure_anim(); break;
       case PA::CoverTilt: store_.cover_tilt = play_.in.cover_tilt = a.v > 0.5; if (!play_.in.cover_tilt) play_.pointer_left(); save_state(); play_.changed(now()); ensure_anim(); break;
       case PA::ControlsFree:
         store_.controls_free = a.v > 0;
@@ -6852,6 +6879,7 @@ void App::frame() {
     return;
   }
   double t = now();
+  refresh_new_year_snow(t);
   // home: every display frame; playback: the overlay rhythm (uploads cannot go faster anyway)
   animation_cadence_.period = (mode_ == Mode::Home || fullscreen_transition_) && pacer_.ok() ? pacer_.interval() : play_interval_;
   // display ticks arrive a hair early or late: half a frame of slack keeps every one of them
@@ -6920,6 +6948,8 @@ void App::frame() {
     want_home_pictures();
     next_home_shot();
     home_canvas_ = Canvas{};  // the previous home is not a valid comparison frame
+    home_snow_patches_.clear();
+    home_key_ = home_base_key_ = home_snow_key_ = 0;
     home_paint_at_ = -1;
     moving = true;
   }
@@ -6987,6 +7017,7 @@ void App::frame() {
       const Rect pr = home_settings_ ? play_.over_home_rect() : Rect{}, lr = home_.list_area();
       home_.cover_list(pr.w > 0 && lr.w > 0 && !home_.settings_beside());
     }
+    home_.set_new_year_snow_paused(home_settings_, t);  // frozen under the panel, never a frame a step
     moving |= home_.tick(t, dt);
     if (erase_pending_ && !home_.menu_open()) erase_commit();  // ("desfazer" lasts as long as the menu)
     // Rasterize once per display frame; very large canvases (4K and up) stay at 60 Hz,
@@ -7041,6 +7072,7 @@ void App::frame() {
 void App::open_home_settings() {
   const double t = now();
   play_.in.home_covers = store_.home_covers;
+  play_.in.new_year_snow = store_.new_year_snow;
   play_.in.home_floor_s = home_floor_scale(dpi_, store_.ui_scale);
   play_.open_settings_over_home(home_.settings_anchor(), t, home_.settings_beside(), home_.settings_column());
   home_settings_ = true;
@@ -7065,8 +7097,16 @@ void App::present_home(double t) {
   // is already right. At 4K a whole frame (clearing and comparing 33 MB) took 8.5 ms for some
   // 13 rows that changed (benchmark, 1.4)
   if (!onboarding_) {
-    const uint64_t key = home_settings_ ? 0 : home_.eyes_only_key(t);  // (the panel over it: whole frames)
-    if (key && key == home_key_ && home_canvas_.w == cw_ && home_canvas_.h == ch_ && !home_canvas_.px.empty()) {
+    home_.set_new_year_snow_paused(home_settings_, t);
+    const uint64_t base_key = home_settings_ ? 0 : home_.eyes_only_base_key(t);
+    const uint64_t snow_key = home_settings_ ? 0 : home_.new_year_snow_key(t);
+    uint64_t key = 0;  // (the panel over it: whole frames, key 0)
+    if (base_key) {
+      key = snow_key ? (base_key ^ (snow_key + 0x9e3779b97f4a7c15ULL + (base_key << 6) + (base_key >> 2))) : base_key;
+      if (!key) key = 1;
+    }
+    const bool canvas_ok = home_canvas_.w == cw_ && home_canvas_.h == ch_ && !home_canvas_.px.empty();
+    if (key && key == home_key_ && canvas_ok) {
       const Rect r = home_.face_reach();
       if (r.w > 0 && r.h > 0) {
         // the corner as it was, to hand Windows only what changed in it (a blink: the eyes' rows)
@@ -7074,7 +7114,16 @@ void App::present_home(double t) {
         for (int y = 0; y < r.h; ++y)
           std::memcpy(&home_reach_old_[(size_t)y * r.w], &home_canvas_.px[(size_t)(r.y + y) * home_canvas_.w + r.x], (size_t)r.w * 4);
         home_canvas_.set_clip(r);
-        home_.render(home_canvas_, t);
+        home_.render(home_canvas_, t, false);  // the base alone first, so the tiles' base can be kept
+        for (auto& p : home_snow_patches_) {
+          const int x0 = std::max(p.r.x, r.x), y0 = std::max(p.r.y, r.y);
+          const int x1 = std::min(p.r.r(), r.r()), y1 = std::min(p.r.b(), r.b());
+          if (x1 <= x0 || y1 <= y0) continue;
+          for (int y = y0; y < y1; ++y)
+            std::memcpy(&p.px[(size_t)(y - p.r.y) * p.r.w + (x0 - p.r.x)],
+                        &home_canvas_.px[(size_t)y * home_canvas_.w + x0], (size_t)(x1 - x0) * 4);
+        }
+        home_.draw_new_year_snow(home_canvas_, t);
         home_canvas_.reset_clip();
         int x0 = r.w, x1 = -1, y0 = -1, y1 = -1;
         for (int y = 0; y < r.h; ++y) {
@@ -7097,10 +7146,88 @@ void App::present_home(double t) {
         return;
       }
     }
+    // only the snow stepped (the base is the frame already on screen): put
+    // the tiles' base pixels back, keep the new tiles' base from the canvas
+    // they now show, lay the new field over it, and hand Windows just those
+    // tiles. No home is drawn for a snow step.
+    bool patches_ok = canvas_ok;
+    for (const auto& p : home_snow_patches_)
+      if (p.r.x < 0 || p.r.y < 0 || p.r.r() > home_canvas_.w || p.r.b() > home_canvas_.h ||
+          p.px.size() != (size_t)p.r.w * p.r.h)
+        patches_ok = false;
+    if (!home_settings_ && base_key && base_key == home_base_key_ && snow_key != home_snow_key_ && patches_ok) {
+      std::vector<Rect> old_tiles;
+      for (const auto& p : home_snow_patches_) {
+        old_tiles.push_back(p.r);
+        for (int y = 0; y < p.r.h; ++y)
+          std::memcpy(&home_canvas_.px[(size_t)(p.r.y + y) * home_canvas_.w + p.r.x],
+                      &p.px[(size_t)y * p.r.w], (size_t)p.r.w * 4);
+      }
+      std::vector<SnowPatch> fresh;
+      const std::vector<Rect> new_tiles = home_.new_year_snow_tiles(t);
+      for (const Rect& tile : new_tiles) {
+        if (tile.x < 0 || tile.y < 0 || tile.r() > home_canvas_.w || tile.b() > home_canvas_.h) continue;
+        SnowPatch p;
+        p.r = tile;
+        p.px.resize((size_t)tile.w * tile.h);
+        for (int y = 0; y < tile.h; ++y)
+          std::memcpy(&p.px[(size_t)y * tile.w], &home_canvas_.px[(size_t)(tile.y + y) * home_canvas_.w + tile.x], (size_t)tile.w * 4);
+        fresh.push_back(std::move(p));
+      }
+      home_.draw_new_year_snow(home_canvas_, t);
+      home_snow_patches_ = std::move(fresh);
+      // the eyes may have moved in this same frame: their corner is drawn
+      // again over the result (and the tiles it touches keep that new base)
+      const Rect fr = home_.face_reach();
+      if (fr.w > 0 && fr.h > 0) {
+        home_canvas_.set_clip(fr);
+        home_.render(home_canvas_, t, false);
+        for (auto& p : home_snow_patches_) {
+          const int x0 = std::max(p.r.x, fr.x), y0 = std::max(p.r.y, fr.y);
+          const int x1 = std::min(p.r.r(), fr.r()), y1 = std::min(p.r.b(), fr.b());
+          if (x1 <= x0 || y1 <= y0) continue;
+          for (int y = y0; y < y1; ++y)
+            std::memcpy(&p.px[(size_t)(y - p.r.y) * p.r.w + (x0 - p.r.x)],
+                        &home_canvas_.px[(size_t)y * home_canvas_.w + x0], (size_t)(x1 - x0) * 4);
+        }
+        home_.draw_new_year_snow(home_canvas_, t);
+        home_canvas_.reset_clip();
+      }
+      home_snow_key_ = snow_key;
+      home_key_ = key;
+      for (const Rect& r : old_tiles) { RECT rc{r.x, r.y, r.r(), r.b()}; InvalidateRect(hwnd_, &rc, FALSE); }
+      for (const Rect& r : new_tiles) { RECT rc{r.x, r.y, r.r(), r.b()}; InvalidateRect(hwnd_, &rc, FALSE); }
+      if (fr.w > 0 && fr.h > 0) { RECT rc{fr.x, fr.y, fr.r(), fr.b()}; InvalidateRect(hwnd_, &rc, FALSE); }
+      UpdateWindow(hwnd_);
+      return;
+    }
     home_key_ = key;  // the whole frame below is the one later frames are compared with
-  } else home_key_ = 0;
+    home_base_key_ = base_key;
+    home_snow_key_ = snow_key;
+  } else {
+    home_key_ = 0;
+    home_base_key_ = 0;
+    home_snow_key_ = 0;
+    home_snow_patches_.clear();
+  }
   if (onboarding_) ob_.render(home_back_, t);
-  else { home_.render(home_back_, t); draw_home_settings(home_back_); }
+  else {
+    home_.render(home_back_, t, false);  // the base; the snow goes over it below, as in a whole frame
+    home_snow_patches_.clear();
+    if (!home_settings_) {
+      for (const Rect& tile : home_.new_year_snow_tiles(t)) {
+        if (tile.x < 0 || tile.y < 0 || tile.r() > home_back_.w || tile.b() > home_back_.h) continue;
+        SnowPatch pt;
+        pt.r = tile;
+        pt.px.resize((size_t)tile.w * tile.h);
+        for (int y = 0; y < tile.h; ++y)
+          std::memcpy(&pt.px[(size_t)y * tile.w], &home_back_.px[(size_t)(tile.y + y) * home_back_.w + tile.x], (size_t)tile.w * 4);
+        home_snow_patches_.push_back(std::move(pt));
+      }
+    }
+    home_.draw_new_year_snow(home_back_, t);
+    draw_home_settings(home_back_);
+  }
   const Canvas& a = home_back_;
   const Canvas& b = home_canvas_;
   RECT dirty{0, 0, a.w, a.h};
@@ -9738,7 +9865,11 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       // (maximized: the new edges) and keeps the old pixels elsewhere, but the canvas drawn here
       // then stood for the whole screen, so the next frames found nothing to change: the
       // welcome's "skip" stayed where it was and appeared again in its new place.
-      if (mode_ == Mode::Home && !home_enter_pending_ && (home_canvas_.w != cw_ || home_canvas_.h != ch_)) InvalidateRect(hwnd_, nullptr, FALSE);
+      if (mode_ == Mode::Home && !home_enter_pending_ && (home_canvas_.w != cw_ || home_canvas_.h != ch_)) {
+        home_snow_patches_.clear();  // (a new size: the kept tile bases are the old size's)
+        home_key_ = home_base_key_ = home_snow_key_ = 0;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+      }
       PAINTSTRUCT ps;
       HDC dc = BeginPaint(hwnd_, &ps);
       if (mode_ == Mode::Home && !home_enter_pending_) {
@@ -9753,8 +9884,40 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
-        SetDIBitsToDevice(dc, 0, 0, home_canvas_.w, home_canvas_.h, 0, 0, 0, home_canvas_.h, home_canvas_.px.data(), &bi,
-                          DIB_RGB_COLORS);
+        // only the rectangles Windows asked for (a blink, a snow tile): the
+        // canvas's stride is the window's width, so each rectangle starts
+        // from its own first pixel and copies just its own rows
+        bool painted = false;
+        if (home_canvas_.w > 0 && home_canvas_.h > 0 && !home_canvas_.px.empty()) {
+          HRGN upd = CreateRectRgn(0, 0, 0, 0);
+          if (upd && GetUpdateRgn(hwnd_, upd, FALSE) != ERROR) {
+            const DWORD bytes = GetRegionData(upd, 0, nullptr);
+            if (bytes >= sizeof(RGNDATA)) {
+              std::vector<char> buf(bytes);
+              if (GetRegionData(upd, bytes, (RGNDATA*)buf.data()) == bytes) {
+                const RGNDATA* data = (const RGNDATA*)buf.data();
+                const DWORD count = (bytes - (DWORD)(sizeof(RGNDATA) - sizeof(data->Buffer))) / (DWORD)sizeof(RECT);
+                const RECT* rects = (const RECT*)data->Buffer;
+                for (DWORD i = 0; i < count; ++i) {
+                  const int x0 = std::max(0, (int)rects[i].left), y0 = std::max(0, (int)rects[i].top);
+                  const int x1 = std::min(home_canvas_.w, (int)rects[i].right), y1 = std::min(home_canvas_.h, (int)rects[i].bottom);
+                  if (x1 <= x0 || y1 <= y0) continue;
+                  SetDIBitsToDevice(dc, x0, y0, x1 - x0, y1 - y0, 0, 0, 0, y1 - y0,
+                                    &home_canvas_.px[(size_t)y0 * home_canvas_.w + x0], &bi, DIB_RGB_COLORS);
+                  painted = true;
+                }
+              }
+            }
+          }
+          if (upd) DeleteObject(upd);
+        }
+        if (!painted && home_canvas_.w > 0 && home_canvas_.h > 0 && !home_canvas_.px.empty()) {
+          const int x0 = std::max(0, (int)ps.rcPaint.left), y0 = std::max(0, (int)ps.rcPaint.top);
+          const int x1 = std::min(home_canvas_.w, (int)ps.rcPaint.right), y1 = std::min(home_canvas_.h, (int)ps.rcPaint.bottom);
+          if (x1 > x0 && y1 > y0)
+            SetDIBitsToDevice(dc, x0, y0, x1 - x0, y1 - y0, 0, 0, 0, y1 - y0,
+                              &home_canvas_.px[(size_t)y0 * home_canvas_.w + x0], &bi, DIB_RGB_COLORS);
+        }
       } else {
         // (15/11, 20:35: opaque black. A brush leaves the pixels' alpha at 0, and Windows composes
         // this window (its frame drawn by Cue, see apply_window_corners) with its alpha: on the

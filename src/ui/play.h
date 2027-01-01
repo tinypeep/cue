@@ -116,6 +116,7 @@ struct PlayInput {
   bool music_mono = false;  // music in black and white
   bool cover_tilt = true;   // the cover leans under the pointer (a choice; on by default)
   bool home_covers = true;  // the home's recents with their pictures (Settings over the home)
+  bool new_year_snow = true;  // the home's New Year snow (Settings over the home)
   bool settings_examples = true;   // Settings shows each setting at work (the "i" in its header)
   int mini_sub_size = 0;    // the film's mini player's subtitles: 0 as the full player's (kept readable), 1 larger, 2 largest
   bool mini_player = false;      // the window is the mini player (small, in a corner, on top)
@@ -187,6 +188,7 @@ enum class PA {
   AddAudioFile,      // a film: an audio file of its own (a dub, a commentary) joins its tracks
   SkipPart,          // v: where the part's skip lands (s): past the opening, the credits...
   HomeCovers,        // v: 1 the home's recents with their pictures, 0 a list of words
+  NewYearSnow,       // v: 1 the home's New Year snow on, 0 off
   // (1.4.2) the subtitle's sync
   SubSyncMode,       // v: 1 auto (and this film now), 0 manual: a click (or Enter) on the line's word
   SubSyncNow,        // the `a` key: this film's subtitle now
@@ -491,7 +493,7 @@ class PlayView {
     R_LANGUAGE, R_LANG_OPT, R_REMOTE, R_QUEUE, R_MUSIC_LOOK, R_MUSIC_COLOR, R_KEYS, R_COVER_TILT,
     R_VOLUME, R_MUTE, R_OVF_LOOP, R_OVF_CC, R_OVF_AUDIO, R_MINI, R_SMOOTH, R_TOOLS, R_INTERFACE,
     R_SETTINGS, R_BACK_SETTINGS, R_PREVIEW, R_SUB_PICK, R_SUB_SIZE, R_ADD_AUDIO, R_CHAPTERS, R_CHAPTER, R_CHAPTERS_ON,
-    R_VIDEO_SET, R_MUSIC_SET, R_HOME_COVERS,
+    R_VIDEO_SET, R_MUSIC_SET, R_HOME_COVERS, R_NEW_YEAR_SNOW,
     R_SUB_SYNC_AUTO,  // (1.4.2) "sincronia automática": on, the Cue keeps the timing; off, the delay's row
     R_EVEN_VOLUME,    // (1.5) "volume equilibrado": films' loud sounds held down, the voice forward
     R_EVEN_WHERE, R_BACK_EVEN, R_EVEN_NOTE,  // (1.5, 7/12) its page: where it acts, back, what that choice does
@@ -1170,7 +1172,7 @@ private:
   int rows_w_ = 0;                        // the rows' width in art px, as the last layout made it (without a picture beside)
   void settings_demo_track(double now);
   void render_preview(Canvas& c, const Rect& box, double s, bool tall = false);  // tall: beside the rows, the whole column
-  std::array<Spring, 96> tsw_{};  // each switch in a menu glides on its own
+  std::array<Spring, 128> tsw_{};  // each switch in a menu glides on its own
   bool switch_on() const { return panel_ == Panel::More || panel_ == Panel::Settings ? in.ambient : panel_ == Panel::Context ? in.cover_tilt : (in.sid != 0 && in.sub_visible); }
   void layout_rows();
   int slider_label_w() const;

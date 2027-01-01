@@ -208,6 +208,7 @@ bool SettingsStore::parse(const std::string& text) {
   // default of off, kept by the 1.3 test builds, does not carry over)
   settings_examples = pf["settings_hints"].boolean(true);
   home_covers = pf["home_covers"].boolean(true);
+  new_year_snow = pf["new_year_snow"].boolean(true);
   home_folder = pf["home_folder"].str();
   home_folder_on = !home_folder.empty() && pf["home_folder_on"].boolean(false);
   mini_sub_size = std::clamp(pf["mini_sub_size"].integer(0), 0, 2);
@@ -397,6 +398,7 @@ std::string SettingsStore::json() const {
   o += std::string("    \"cover_tilt\": ") + (cover_tilt ? "true" : "false") + ",\n";
   o += std::string("    \"settings_hints\": ") + (settings_examples ? "true" : "false") + ",\n";
   o += std::string("    \"home_covers\": ") + (home_covers ? "true" : "false") + ",\n";
+  o += std::string("    \"new_year_snow\": ") + (new_year_snow ? "true" : "false") + ",\n";
   if (!show_recents) o += "    \"show_recents\": false,\n";  // (written only when off: a 1.4.1 reading it is not bothered)
   if (!home_folder.empty()) {
     o += "    \"home_folder\": " + json_quote(home_folder) + ",\n";
