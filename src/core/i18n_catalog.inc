@@ -9,6 +9,7 @@ static const char* const kKeyNames[str::kCount] = {
   "home.continue",
   "home.seen",
   "home.show_pictures",
+  "home.new_year_snow",
   "home.recents_empty",
   "home.left",
   "home.days_ago",
@@ -542,7 +543,7 @@ static const char* const kKeyNames[str::kCount] = {
   "tip.shuffle_on",
 };
 static const bool kPluralKey[str::kCount] = {
-  false, false, false, false, false, false, false, false, false, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
+  false, false, false, false, false, false, false, false, false, false, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
 };
 static const char* const kOther[8][str::kCount] = {
   {  // pt-BR
@@ -553,6 +554,7 @@ static const char* const kOther[8][str::kCount] = {
     "continuar",
     "visto",
     "mostrar imagens",
+    "neve de ano novo",
     "nada por aqui ainda",
     "faltam {time}",
     "h\xc3""\xa1"" {n} dias",
@@ -1093,6 +1095,7 @@ static const char* const kOther[8][str::kCount] = {
     "continue",
     "watched",
     "show pictures",
+    "new year snow",
     "nothing here yet",
     "{time} left",
     "{n} days ago",
@@ -1633,6 +1636,7 @@ static const char* const kOther[8][str::kCount] = {
     "continuar",
     "visto",
     "mostrar im\xc3""\xa1""genes",
+    "nieve de a\xc3""\xb1""o nuevo",
     "a\xc3""\xba""n no hay nada",
     "quedan {time}",
     "hace {n} d\xc3""\xad""as",
@@ -2173,6 +2177,7 @@ static const char* const kOther[8][str::kCount] = {
     "reprendre",
     "vu",
     "afficher les images",
+    "neige du nouvel an",
     "rien pour l'instant",
     "encore {time}",
     "il y a {n} jours",
@@ -2713,6 +2718,7 @@ static const char* const kOther[8][str::kCount] = {
     "\xe7""\xbb""\xa7""\xe7""\xbb""\xad""\xe8""\xa7""\x82""\xe7""\x9c""\x8b""",
     "\xe5""\xb7""\xb2""\xe7""\x9c""\x8b""\xe5""\xae""\x8c""",
     "\xe6""\x98""\xbe""\xe7""\xa4""\xba""\xe5""\x9b""\xbe""\xe7""\x89""\x87""",
+    "\xe6""\x96""\xb0""\xe5""\xb9""\xb4""\xe9""\x9b""\xaa""",
     "\xe8""\xbf""\x99""\xe9""\x87""\x8c""\xe8""\xbf""\x98""\xe6""\xb2""\xa1""\xe6""\x9c""\x89""\xe5""\x86""\x85""\xe5""\xae""\xb9""",
     "\xe5""\x89""\xa9""\xe4""\xbd""\x99"" {time}",
     "{n} \xe5""\xa4""\xa9""\xe5""\x89""\x8d""",
@@ -3253,6 +3259,7 @@ static const char* const kOther[8][str::kCount] = {
     "\xd0""\xbf""\xd1""\x80""\xd0""\xbe""\xd0""\xb4""\xd0""\xbe""\xd0""\xbb""\xd0""\xb6""\xd0""\xb8""\xd1""\x82""\xd1""\x8c""",
     "\xd0""\xbf""\xd1""\x80""\xd0""\xbe""\xd1""\x81""\xd0""\xbc""\xd0""\xbe""\xd1""\x82""\xd1""\x80""\xd0""\xb5""\xd0""\xbd""\xd0""\xbe""",
     "\xd0""\xbf""\xd0""\xbe""\xd0""\xba""\xd0""\xb0""\xd0""\xb7""\xd1""\x8b""\xd0""\xb2""\xd0""\xb0""\xd1""\x82""\xd1""\x8c"" \xd0""\xba""\xd0""\xb0""\xd1""\x80""\xd1""\x82""\xd0""\xb8""\xd0""\xbd""\xd0""\xba""\xd0""\xb8""",
+    "\xd0""\xbd""\xd0""\xbe""\xd0""\xb2""\xd0""\xbe""\xd0""\xb3""\xd0""\xbe""\xd0""\xb4""\xd0""\xbd""\xd0""\xb8""\xd0""\xb9"" \xd1""\x81""\xd0""\xbd""\xd0""\xb5""\xd0""\xb3""",
     "\xd0""\xb7""\xd0""\xb4""\xd0""\xb5""\xd1""\x81""\xd1""\x8c"" \xd0""\xbf""\xd0""\xbe""\xd0""\xba""\xd0""\xb0"" \xd0""\xbf""\xd1""\x83""\xd1""\x81""\xd1""\x82""\xd0""\xbe""",
     "\xd0""\xbe""\xd1""\x81""\xd1""\x82""\xd0""\xb0""\xd0""\xbb""\xd0""\xbe""\xd1""\x81""\xd1""\x8c"" {time}",
     "{n} \xd0""\xb4""\xd0""\xbd""\xd1""\x8f"" \xd0""\xbd""\xd0""\xb0""\xd0""\xb7""\xd0""\xb0""\xd0""\xb4""",
@@ -3793,6 +3800,7 @@ static const char* const kOther[8][str::kCount] = {
     "weiterschauen",
     "gesehen",
     "Bilder zeigen",
+    "Neujahrsschnee",
     "noch nichts hier",
     "noch {time}",
     "vor {n} Tagen",
@@ -4333,6 +4341,7 @@ static const char* const kOther[8][str::kCount] = {
     "\xe7""\xb6""\x9a""\xe3""\x81""\x8d""\xe3""\x81""\x8b""\xe3""\x82""\x89""",
     "\xe8""\xa6""\x96""\xe8""\x81""\xb4""\xe6""\xb8""\x88""\xe3""\x81""\xbf""",
     "\xe7""\x94""\xbb""\xe5""\x83""\x8f""\xe3""\x82""\x92""\xe8""\xa1""\xa8""\xe7""\xa4""\xba""",
+    "\xe3""\x83""\x8b""\xe3""\x83""\xa5""\xe3""\x83""\xbc""\xe3""\x82""\xa4""\xe3""\x83""\xa4""\xe3""\x83""\xbc""\xe3""\x81""\xae""\xe9""\x9b""\xaa""",
     "\xe3""\x81""\xbe""\xe3""\x81""\xa0""\xe3""\x81""\x82""\xe3""\x82""\x8a""\xe3""\x81""\xbe""\xe3""\x81""\x9b""\xe3""\x82""\x93""",
     "\xe6""\xae""\x8b""\xe3""\x82""\x8a"" {time}",
     "{n} \xe6""\x97""\xa5""\xe5""\x89""\x8d""",
@@ -4868,6 +4877,7 @@ static const char* const kOther[8][str::kCount] = {
 };
 static const char* const kOne[8][str::kCount] = {
   {  // pt-BR
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -5417,6 +5427,7 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
     "{n} day ago",
     "{n} week ago",
     "{n} month ago",
@@ -5957,6 +5968,7 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
     "hace {n} d\xc3""\xad""a",
     "hace {n} semana",
     "hace {n} mes",
@@ -6488,6 +6500,7 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
   },
   {  // fr
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -7566,8 +7579,10 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // ru
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -8117,6 +8132,7 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
     "vor {n} Tag",
     "vor {n} Woche",
     "vor {n} Monat",
@@ -8648,6 +8664,7 @@ static const char* const kOne[8][str::kCount] = {
     nullptr,
   },
   {  // ja
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -9728,8 +9745,10 @@ static const char* const kFew[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // en
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -10808,8 +10827,10 @@ static const char* const kFew[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // fr
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -11888,8 +11909,10 @@ static const char* const kFew[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // ru
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -12968,8 +12991,10 @@ static const char* const kFew[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // ja
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -14050,8 +14075,10 @@ static const char* const kMany[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // en
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -15130,8 +15157,10 @@ static const char* const kMany[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // fr
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -16210,8 +16239,10 @@ static const char* const kMany[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // ru
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
@@ -17290,8 +17321,10 @@ static const char* const kMany[8][str::kCount] = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,
   },
   {  // ja
+    nullptr,
     nullptr,
     nullptr,
     nullptr,

@@ -1916,6 +1916,7 @@ void PlayView::build_rows() {
     itf->right = interface_value(in, true);
     // (the home's own choice, here since 15/11: it was in the "..." of the recents)
     R(RK::Toggle, R_HOME_COVERS, tr(str::home_show_pictures))->checked = in.home_covers;
+    R(RK::Toggle, R_NEW_YEAR_SNOW, tr(str::home_new_year_snow))->checked = in.new_year_snow;
     R(RK::Separator, R_NONE);
     Row* lang = R(RK::Submenu, R_LANGUAGE, tr(str::more_language));
     lang->icon = "globe";
@@ -4725,6 +4726,7 @@ void PlayView::panel_adjust(int row, int dir, double now) {
     case R_SUB_TOGGLE: if ((dir > 0) != r.checked) { act(PA::SubVisible, dir > 0 ? 1 : 0); sw_.target = dir > 0 ? 1 : 0; tsw_[R_SUB_TOGGLE].target = sw_.target; } break;
     case R_AMBIENT: if ((dir > 0) != r.checked) { act(PA::Ambient, dir > 0 ? 1 : 0); sw_.target = dir > 0 ? 1 : 0; tsw_[R_AMBIENT].target = sw_.target; } break;
     case R_HOME_COVERS: if ((dir > 0) != r.checked) { act(PA::HomeCovers, dir > 0 ? 1 : 0); in.home_covers = r.checked = dir > 0; tsw_[R_HOME_COVERS].target = dir > 0 ? 1 : 0; layout_rows(); panel_dirty_ = true; } break;
+    case R_NEW_YEAR_SNOW: if ((dir > 0) != r.checked) { act(PA::NewYearSnow, dir > 0 ? 1 : 0); in.new_year_snow = r.checked = dir > 0; tsw_[R_NEW_YEAR_SNOW].target = dir > 0 ? 1 : 0; panel_dirty_ = true; } break;
     case R_COVER_TILT: if ((dir > 0) != r.checked) { act(PA::CoverTilt, dir > 0 ? 1 : 0); in.cover_tilt = dir > 0; sw_.target = dir > 0 ? 1 : 0; tsw_[R_COVER_TILT].target = sw_.target; } break;
     case R_MUTE: if ((dir > 0) != r.checked) { act(PA::ToggleMute); tsw_[R_MUTE].target = dir > 0 ? 1 : 0; } break;
     case R_CHAPTERS_ON: if ((dir > 0) != r.checked) { act(PA::ChaptersOn, dir > 0 ? 1 : 0); in.chapters_on = r.checked = dir > 0; tsw_[R_CHAPTERS_ON].target = dir > 0 ? 1 : 0; } break;
@@ -4974,6 +4976,7 @@ void PlayView::panel_click(int row, int part, int x, double now) {
     case R_SPEED_CHIPS: if (part >= 0 && part < 6) set_speed(kSpeedChips[part]); break;
     case R_AMBIENT: act(PA::Ambient, r.checked ? 0 : 1); sw_.target = r.checked ? 0 : 1; tsw_[R_AMBIENT].target = sw_.target; break;
     case R_HOME_COVERS: act(PA::HomeCovers, r.checked ? 0 : 1); in.home_covers = r.checked = !r.checked; tsw_[R_HOME_COVERS].target = in.home_covers ? 1 : 0; layout_rows(); panel_dirty_ = true; break;
+    case R_NEW_YEAR_SNOW: act(PA::NewYearSnow, r.checked ? 0 : 1); in.new_year_snow = r.checked = !r.checked; tsw_[R_NEW_YEAR_SNOW].target = in.new_year_snow ? 1 : 0; panel_dirty_ = true; break;
     case R_COVER_TILT: act(PA::CoverTilt, r.checked ? 0 : 1); in.cover_tilt = !r.checked; sw_.target = r.checked ? 0 : 1; tsw_[R_COVER_TILT].target = sw_.target; break;
     case R_CONTROLS_FREE: hold_panel_place(); act(PA::ControlsFree, r.checked ? 1 : 0); r.checked = !r.checked; tsw_[R_CONTROLS_FREE].target = r.checked ? 1 : 0; break;
     case R_UISCALE: if (part >= 0) act(PA::UiScale, ui_size_choice(part)); break;
@@ -6622,7 +6625,7 @@ void PlayView::changed(double now) {
                      (in.amix ? "m" : "") + (undo_ok_ ? "u" : "") + [&] { std::string m; for (auto id : in.amix_ids) m += std::to_string(id) + ","; return m; }() + "|" +
                      std::to_string(in.audios.size()) + "|" + fmt_delay(in.sub_delay) + (in.sub_visible ? "v" : "") +
                      std::to_string((int)in.kind) + (in.style == in.default_style ? "d" : "") +
-                     (in.controls_free ? "F" : "B") + (in.ambient ? "A" : "") + (in.home_covers ? "H" : "") + (in.audio_only ? "a" : "v") + std::to_string(in.ui_scale) + speed_label(in.speed);
+                     (in.controls_free ? "F" : "B") + (in.ambient ? "A" : "") + (in.home_covers ? "H" : "") + (in.new_year_snow ? "Y" : "") + (in.audio_only ? "a" : "v") + std::to_string(in.ui_scale) + speed_label(in.speed);
     ps+="|tracks:"+std::to_string(in.tracks_revision)+"|ch:"+std::to_string(in.chapters_revision);
     ps += "|look:" + std::to_string(in.music_look) + (in.music_mono ? "m" : "c") + (in.cover_tilt ? "t" : "s") + (in.chapters_on ? "c" : "n");  // the picture menu's choices, chapters
     // what the bar handed to "..." (and their state), the mini player and smoothing

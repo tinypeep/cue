@@ -94,8 +94,9 @@ def find_descriptors(data, sections, wanted):
 
     found = []
     for name, va, vsize, raw, rsize, flags in sections:
-        if not flags & 0x20000000:  # (in the code section: .text$2 merges into .text)
-            continue
+        # (the descriptors sit in .text$2, which dlltool merges into the code
+        # section on some toolchains and into read-only data on others; a run
+        # is only accepted below with the terminator and exactly the DLLs asked)
         for o in range(raw, raw + rsize - 64, 16):
             n = is_descriptor(o)
             if not n:
@@ -130,6 +131,12 @@ def main(argv):
         print('%s: delay-load directory already set (%d DLLs)' % (path, count))
         return 0
     if rva or size:
+        # (GNU ld on some setups sets the directory itself, over the same
+        # validated run, sized without the terminator -- the descriptors end
+        # with the zero record of delay_end.S either way)
+        if rva == start and size == 32 * count:
+            print('%s: delay-load directory already set (%d DLLs)' % (path, count))
+            return 0
         print('%s: a delay-load directory is already there, elsewhere (0x%x, %d): left alone' % (path, rva, size))
         return 1
     struct.pack_into('<II', data, dirs + 8 * 13, start, 32 * (count + 1))

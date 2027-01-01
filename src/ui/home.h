@@ -60,6 +60,7 @@ struct HomeView {
   // the recent files with their pictures and the one to continue apart (true), or a plain list of
   // words, newest first, as many as fit (the ··· menu's "mostrar imagens"; the App keeps it)
   bool covers = true;  // the platform has the phone remote (the ports do not yet)
+  bool new_year_snow = false;  // the platform sets this from the local date and the person's choice
   // (1.4.2) the ··· menu's "mostrar na tela inicial" (the App keeps it): off, no list; "recentes" stays,
   // quiet, with "abra um arquivo" and "configurações" under it instead of under the eyes
   bool show_recents = true;
@@ -119,7 +120,7 @@ struct HomeView {
   // ("recentes") goes on from the second entry. Row indices stay those given to set_rows.
   bool continuing() const { return cont_; }
   Rect picture_rect(int i) const { return thumb_rect(i); }  // an entry's picture (for previews and tests)
-  void render(Canvas& c, double now);
+  void render(Canvas& c, double now, bool with_new_year_snow = true);
   // Only the eyes moved: the app may draw again just their corner of the window. face_reach() is
   // every pixel the face can draw in this layout (eyes looking anywhere they may, a blink, a hop,
   // a thought rising beside them, the mouth); eyes_only_key() names everything else on the home.
@@ -128,6 +129,15 @@ struct HomeView {
   // 0: something else is moving or depends on the time: draw it all.
   Rect face_reach() const;
   uint64_t eyes_only_key(double now) const;
+  uint64_t eyes_only_base_key(double now) const;  // the same, without the seasonal snow
+  // New Year snow (the platform decides from the local date and the saved choice): quantized to
+  // 1/8 s steps, so between steps the field is still and nothing moves; frozen while paused (the
+  // Settings panel over the home) and still at t=0 under reduced motion.
+  void set_new_year_snow_paused(bool paused, double now);
+  double new_year_snow_time(double now) const;
+  uint64_t new_year_snow_key(double now) const;  // 0 when no snow shows; changes only on a step
+  std::vector<Rect> new_year_snow_tiles(double now) const;  // disjoint 8-cell tiles the flakes touch
+  void draw_new_year_snow(Canvas& c, double now) const;
   bool tick(double now, double dt);
   double next_event(double now) const;
 
@@ -233,6 +243,13 @@ struct HomeView {
   // a string of lights
   struct Flake { double x, y0, at, v, sway, ph; int size; int eye; double land; };
   std::vector<Flake> flakes_;
+  // the seasonal snow's clock: `now - snow_offset_` flowing, frozen at the paused value while paused
+  bool snow_paused_ = false;
+  double snow_offset_ = 0, snow_pause_elapsed_ = 0;
+  int64_t snow_last_step_ = 0;
+  bool snow_tracked_ = false;
+  bool snow_visible(double now) const;  // on, sized, and at rest (no fade, leave, iris or egg)
+  int64_t snow_step_at(double now) const;
   double shake_t_ = -1;
 
   Rect r_settings_;  // "configurações" under "abra um arquivo": the player's Settings panel, over the home

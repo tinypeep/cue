@@ -12,6 +12,7 @@ enum Id : uint16_t {
   home_continue,
   home_seen,
   home_show_pictures,
+  home_new_year_snow,
   home_recents_empty,
   home_left,
   home_days_ago,

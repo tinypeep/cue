@@ -60,7 +60,7 @@ int main() {
               continue;
             }
             // (15/11: "show pictures", the home's own choice, under the interface)
-            const std::vector<int> want = {PV::R_VIDEO_SET, PV::R_MUSIC_SET, PV::R_INTERFACE, PV::R_HOME_COVERS, PV::R_LANGUAGE, PV::R_ABOUT};
+            const std::vector<int> want = {PV::R_VIDEO_SET, PV::R_MUSIC_SET, PV::R_INTERFACE, PV::R_HOME_COVERS, PV::R_NEW_YEAR_SNOW, PV::R_LANGUAGE, PV::R_ABOUT};
             assert(ids(p) == want);
             assert(!row(p, PV::R_VIDEO_SET).label.empty() && std::string(row(p, PV::R_VIDEO_SET).icon) == "set-video" && std::string(row(p, PV::R_MUSIC_SET).icon) == "set-music");
             inside(p, W, H);
